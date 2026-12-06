@@ -7,6 +7,12 @@
  * forward from Now.
  */
 
+const MIN_FREE_FLOW_S = 1800;
+const Y_MIN_FREE_FLOW_RATIO = 0.72;
+const Y_MIN_SPAN_S = 3600;
+const Y_SPAN_FREE_FLOW_RATIO = 0.85;
+const Y_TOP_PAD_S = 300;
+
 function esc(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -115,12 +121,12 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
   // Anchor the Y-axis proportionally to free-flow drive time so a 30-45m error on a 2h30m
   // mountain trip looks proportional (~25-30%) instead of filling the full chart height.
   const freeFlowS = Math.min(
-    ...hourly.map((h) => Math.max(1800, h.durationS - Math.max(0, Number(h.delayMin) || 0) * 60)),
+    ...hourly.map((h) => Math.max(MIN_FREE_FLOW_S, h.durationS - Math.max(0, Number(h.delayMin) || 0) * 60)),
   );
-  const yMin = Math.max(0, Math.min(minDur, freeFlowS) * 0.72);
-  const minProportionalSpan = Math.max(3600, freeFlowS * 0.85);
-  const yMax = Math.max(maxDur + 300, yMin + minProportionalSpan);
-  const span = Math.max(3600, yMax - yMin);
+  const yMin = Math.max(0, Math.min(minDur, freeFlowS) * Y_MIN_FREE_FLOW_RATIO);
+  const minProportionalSpan = Math.max(Y_MIN_SPAN_S, freeFlowS * Y_SPAN_FREE_FLOW_RATIO);
+  const yMax = Math.max(maxDur + Y_TOP_PAD_S, yMin + minProportionalSpan);
+  const span = Math.max(Y_MIN_SPAN_S, yMax - yMin);
 
   const pts = hourly.map((h, i) => {
     const frac = hourly.length > 1 ? i / (hourly.length - 1) : 0.5;
