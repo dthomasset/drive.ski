@@ -34,9 +34,12 @@
   "endpoints": {
     "index_json": "https://drive.ski/api/v1/index.json",
     "corridor_json": "https://drive.ski/api/v1/corridor.json",
+    "feeders_json": "https://drive.ski/api/v1/feeders.json",
+    "places_json": "https://drive.ski/api/v1/places.json",
     "receipts_json": "https://drive.ski/api/v1/receipts.json",
     "resort_feed_template": "https://drive.ski/api/v1/resorts/{slug}.json",
     "llms_txt": "https://drive.ski/llms.txt",
-    "openapi": "https://drive.ski/openapi.json"
+    "openapi": "https://drive.ski/openapi.json",
+    "agents_guide": "https://drive.ski/agents.html"
   }
 }

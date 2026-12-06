@@ -95,6 +95,44 @@
         }
       }
     },
+    "/api/v1/feeders.json": {
+      "get": {
+        "operationId": "getFrontRangeFeeders",
+        "summary": "Offline OSRM 960-node Front Range feeder travel time and distance grid to all 6 mountain canyon mouths",
+        "responses": {
+          "200": {
+            "description": "Static bilinear-interpolable OSRM feeder matrix (48x20 grid x 6 gateways)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["schema_version", "bounds", "gateways", "dur_min", "dist_km"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/places.json": {
+      "get": {
+        "operationId": "getColoradoPlaces",
+        "summary": "Public-domain US Census 2024 Colorado cities, towns, areas, and ZIP codes mapped to 6-character geohashes",
+        "responses": {
+          "200": {
+            "description": "Compact tuple list [[label, sublabel, geohash6], ...] for local location resolution",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["schema_version", "count", "p"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/receipts.json": {
       "get": {
         "operationId": "getAccuracyReceipts",

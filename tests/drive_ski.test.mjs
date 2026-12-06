@@ -317,6 +317,7 @@ test('public repository files contain zero em-dashes, PII, or banned vendor name
   const files = [
     'index.html',
     'about.html',
+    'agents.html',
     '404.html',
     'manifest.webmanifest',
     'sw.js',

@@ -19,9 +19,13 @@
    - Steamboat: `https://drive.ski/api/v1/resorts/steamboat.json`
 3. **Full Corridor Live Snapshot & 8-Day Matrix:**
    - `https://drive.ski/api/v1/corridor.json`
-4. **Forecast Verification Scorecard:**
+4. **Custom Front Range Location Routing & Places:**
+   - 960-node OSRM feeder matrix (6 canyon mouths): `https://drive.ski/api/v1/feeders.json`
+   - US Census Colorado cities, areas & ZIPs (geohash-6): `https://drive.ski/api/v1/places.json`
+5. **Forecast Verification Scorecard:**
    - `https://drive.ski/api/v1/receipts.json`
-5. **Formal Schemas:**
+6. **Formal Schemas & Agent Guide:**
+   - Human + Developer Agent Guide: `https://drive.ski/agents.html`
    - OpenAPI 3.1: `https://drive.ski/openapi.json`
    - A2A Agent Card: `https://drive.ski/.well-known/agent-card.json`
 
