@@ -16,7 +16,7 @@ import { looksLikeStreetQuery } from './places_search.js';
  */
 export const ANALYTICS_CONFIG = Object.freeze({
   enabled: true,
-  apiKey: '',
+  apiKey: 'phc_s2xYLX9JVqfDPNA2yTtysbxP3Pd7ayJigz5PnJkWjJr3',
   apiHost: 'https://us.i.posthog.com',
   appVersion: '2.1',
   flushMs: 3500,
