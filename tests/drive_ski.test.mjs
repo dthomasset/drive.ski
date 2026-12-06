@@ -24,6 +24,7 @@ import {
   shortRouteLabel,
 } from '../js/view_model.js';
 import { looksLikeStreetQuery, searchLocalPlaces } from '../js/places_search.js';
+import { buildCorridorSegments, extractRoadPills } from '../js/why_sheet.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -313,6 +314,54 @@ test('self-hosted Colorado places autocomplete resolves ZIPs, cities, pasted add
   assert.equal(looksLikeStreetQuery('Boulder'), false);
 });
 
+test('why_sheet slices live I-70 zones cleanly to resort exit and ranks warnings + traction laws', () => {
+  const liveWb = {
+    status: 'STOPPED',
+    has_closure: false,
+    coverage_pct: 97.8,
+    freshness_s: 120,
+    blocked_stretches: [{ mp_from: 250, mp_to: 252 }],
+    worst_stretches: [
+      { status: 'SLOW', mp_from: 235, mp_to: 250, mean_speed_mph: 29, min_speed_mph: 15, provenance: 'MEASURED' },
+      { status: 'FLOWING', mp_from: 163, mp_to: 235, mean_speed_mph: 55, min_speed_mph: 47, provenance: 'MEASURED' },
+      { status: 'FLOWING', mp_from: 252, mp_to: 259, mean_speed_mph: 46, min_speed_mph: 43, provenance: 'MEASURED' },
+    ],
+    incidents: [
+      { type: 'Traction Law Code 15', is_closure: false, mp: 241, end_mp: 259 },
+      { type: 'Chain Law Code 18', is_closure: false, mp: 241, end_mp: 259 },
+    ],
+  };
+
+  const segs = buildCorridorSegments(liveWb, { slug: 'breck', corridorId: 'I-70' }, 'wb');
+  assert.equal(segs.unmeasured, false);
+  // Clipped to Silverthorne MP 205 (never includes MP 163 Vail/Glenwood!)
+  assert.equal(Math.min(...segs.ribbon.map((r) => r.mpLo)), 205);
+  assert.equal(segs.highlights[0].status, 'STOPPED');
+  assert.equal(segs.highlights[0].speedText, 'Standstill');
+  assert.equal(segs.highlights[1].speedText, '15-29 mph');
+
+  // Unmeasured CO-119 never shows fake green bars
+  const unm = buildCorridorSegments({ coverage_pct: 0, has_closure: false, blocked_stretches: [] }, { slug: 'eldora', corridorId: 'CO-119' }, 'wb');
+  assert.equal(unm.unmeasured, true);
+
+  // Severity ranking picks Winter Storm Warning over Plains Advisory + extracts Traction/Chain pills
+  const pills = extractRoadPills(
+    {
+      resort: { slug: 'breck', corridorId: 'I-70' },
+      liveCorridor: liveWb,
+      activeAlerts: [
+        { event: 'Winter Weather Advisory', ends: '2026-12-06T11:00:00-07:00' },
+        { event: 'Winter Storm Warning', ends: '2026-12-06T11:00:00-07:00' },
+      ],
+    },
+    { tempC: -13.3, snowMmH: 5.0 },
+  );
+  assert.match(pills[0].text, /^Winter Storm Warning/);
+  assert.ok(pills.some((p) => /Traction Law Code 15/.test(p.text)));
+  assert.ok(pills.some((p) => p.text === 'CMV Chain Law'));
+  assert.ok(pills.some((p) => /°F/.test(p.text)));
+});
+
 test('public repository files contain zero em-dashes, PII, or banned vendor names', () => {
   const files = [
     'index.html',
@@ -329,6 +378,7 @@ test('public repository files contain zero em-dashes, PII, or banned vendor name
     'js/view_model.js',
     'js/curve.js',
     'js/places_search.js',
+    'js/why_sheet.js',
     'js/app.js',
     'mcp/tools.mjs',
     'mcp/server.mjs',

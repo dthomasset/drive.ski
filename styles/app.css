@@ -287,7 +287,109 @@ html, body {
   top: 0;
   background: var(--sheet);
 }
-.ds-sheet__head h2 { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+.ds-sheet__head h2 { font-size: 15.5px; font-weight: 700; letter-spacing: -0.02em; }
+.ds-sheet__sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.ds-why-body { gap: 18px; }
+
+.ds-sec-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.ds-sec-lbl__meta { font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--faint); }
+
+.ds-ribbon-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+.ds-ribbon { display: flex; gap: 3px; height: 10px; width: 100%; border-radius: 99px; overflow: hidden; }
+.ds-seg { height: 100%; border-radius: 2px; min-width: 6px; }
+.ds-seg--flow { background: #10b981; }
+.ds-seg--slow { background: #f59e0b; }
+.ds-seg--stop { background: #dc2626; }
+
+.ds-zones { margin-top: 10px; display: flex; flex-direction: column; gap: 7px; }
+.ds-zone-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13.5px; }
+.ds-zone-name { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); font-weight: 600; }
+.ds-zone-mp { font-weight: 400; color: var(--muted); font-size: 12px; }
+.ds-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.ds-dot--stop { background: #dc2626; }
+.ds-dot--slow { background: #f59e0b; }
+.ds-dot--flow { background: #10b981; }
+.ds-zone-val { font-weight: 600; text-align: right; font-size: 13px; white-space: nowrap; }
+.ds-zone-val--stop { color: var(--red); }
+.ds-zone-val--slow { color: var(--amber); }
+.ds-zone-val--flow { color: var(--green); }
+
+.ds-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.ds-pill {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+}
+.ds-pill--warn { background: #fef7ec; border-color: #f3d4a3; color: var(--amber); }
+.ds-pill--red { background: #fef2f2; border-color: #fecaca; color: var(--red); }
+
+.ds-routes { display: flex; flex-direction: column; gap: 10px; }
+.ds-route-item { display: flex; flex-direction: column; gap: 4px; }
+.ds-route-top { display: flex; justify-content: space-between; gap: 8px; font-size: 13.5px; }
+.ds-route-name { color: var(--ink-soft); font-weight: 500; }
+.ds-route-item--win .ds-route-name { color: var(--ink); font-weight: 700; }
+.ds-route-time { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.ds-route-item--win .ds-route-time { color: var(--green); font-weight: 700; }
+.ds-route-item--closed .ds-route-time { color: var(--red); font-weight: 700; }
+.ds-bar-track { height: 4px; background: #f2efe8; border-radius: 99px; overflow: hidden; }
+.ds-bar-fill { height: 100%; border-radius: 99px; background: #cbd5e1; }
+.ds-route-item--win .ds-bar-fill { background: var(--green); }
+.ds-route-item--closed .ds-bar-fill { background: #fca5a5; }
+
+.ds-jump-row {
+  width: 100%;
+  appearance: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--ink-soft);
+  text-align: left;
+  cursor: pointer;
+}
+.ds-jump-row:hover { border-color: var(--gold); }
+.ds-jump-row strong { color: var(--ink); }
+.ds-jump-cta { color: var(--green); font-weight: 700; font-size: 12.5px; white-space: nowrap; }
+
+.ds-why-foot {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.ds-why-foot .ds-links-row { padding-top: 0; }
+.ds-cotrip-link { font-family: var(--font-mono); font-size: 11.5px; color: var(--green); text-decoration: none; white-space: nowrap; }
+.ds-cotrip-link:hover { text-decoration: underline; }
 .ds-sheet__close {
   appearance: none;
   border: 0;

@@ -124,13 +124,16 @@
     </div>
   </div>
 
-  <!-- Why / Gateways / Agents Sheet -->
+  <!-- Why / Live Zones / Gateways Sheet -->
   <div id="ds-why-pop" class="ds-sheet" popover>
     <div class="ds-sheet__head">
-      <h2>Why This Call</h2>
+      <div>
+        <h2 id="ds-why-title">Why This Call</h2>
+        <div class="ds-sheet__sub" id="ds-why-sub"></div>
+      </div>
       <button type="button" class="ds-sheet__close" popovertarget="ds-why-pop" popovertargetaction="hide">Done</button>
     </div>
-    <div class="ds-sheet__body" id="ds-why-body">Loading details...</div>
+    <div class="ds-sheet__body ds-why-body" id="ds-why-body">Loading details...</div>
   </div>
 
   <!-- Accuracy Receipts Sheet -->

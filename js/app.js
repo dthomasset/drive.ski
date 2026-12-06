@@ -21,11 +21,10 @@ import {
   DEFAULT_HUB_GEOHASH,
   buildTripViewModel,
   formatHourParts,
-  formatSnowInHr,
-  formatTempF,
 } from './view_model.js';
 import { attachCurveScrub, renderWaveCurve } from './curve.js';
 import { looksLikeStreetQuery, searchLocalPlaces } from './places_search.js';
+import { renderWhySheetContent } from './why_sheet.js';
 
 const STORAGE_KEY = 'drive_ski_state_v2';
 const PHOTON_URL = 'https://photon.komoot.io/api/';
@@ -245,72 +244,17 @@ function renderConfidence(vm, activePt) {
 }
 
 function renderWhySheet(vm, activePt) {
-  const body = document.getElementById('ds-why-body');
-  if (!body) return;
-
-  const rows = [
-    `<div class="ds-kv"><span>Origin zone</span><strong>${esc(vm.origin.fullLabel)}</strong></div>`,
-  ];
-
-  // Live multi-gateway comparison for this exact location & selected departure hour
-  const cands = (activePt?.candidates || []).filter((c, idx) => idx <= 1 || c.closed || c.deltaMin <= 60);
-  if (cands.length > 0) {
-    cands.forEach((c, idx) => {
-      const tag = idx === 0 ? 'Fastest route' : `Alt route ${idx}`;
-      const val = c.closed
-        ? `${c.route} · CLOSED`
-        : idx === 0
-          ? `${c.route} · ${c.durationHuman}`
-          : `${c.route} · ${c.durationHuman} (+${c.deltaMin}m)`;
-      rows.push(`<div class="ds-kv"><span>${esc(tag)}</span><strong>${esc(val)}</strong></div>`);
-    });
-  } else {
-    rows.push(`<div class="ds-kv"><span>Recommended route</span><strong>${esc(vm.recommendedRoute || vm.resort.corridorId)}</strong></div>`);
-    if (vm.altRoute) {
-      const deltaTxt = Number.isFinite(vm.altDeltaMin) && vm.altDeltaMin > 0 ? ` (+${vm.altDeltaMin}m slower)` : '';
-      rows.push(`<div class="ds-kv"><span>Alternate route</span><strong>${esc(vm.altRoute)}${esc(deltaTxt)}</strong></div>`);
-    }
-  }
-
-  if (activePt) {
-    const wxBits = [formatTempF(activePt.tempC), formatSnowInHr(activePt.snowMmH)].filter(Boolean);
-    rows.push(
-      `<div class="ds-kv"><span>Selected hour (${esc(activePt.label)})</span><strong>${esc(activePt.durationHuman)}${activePt.delayMin > 0 ? ` (+${activePt.delayMin}m)` : ''}</strong></div>`,
-    );
-    if (wxBits.length > 0) rows.push(`<div class="ds-kv"><span>Corridor weather</span><strong>${esc(wxBits.join(' · '))}</strong></div>`);
-    if (activePt.reason) rows.push(`<div class="ds-kv"><span>Driver</span><strong>${esc(activePt.reason)}</strong></div>`);
-  }
-  if (vm.liveCorridor) {
-    const mph = Number.isFinite(vm.liveCorridor.mean_mph) ? ` · ${Math.round(vm.liveCorridor.mean_mph)} mph avg` : '';
-    rows.push(
-      `<div class="ds-kv"><span>Live ${esc(vm.resort.corridorId)} ${vm.dir.toUpperCase()}</span><strong>${esc(vm.liveCorridor.status)}${esc(mph)}</strong></div>`,
-    );
-  }
-  for (const st of vm.strategyOptions) {
-    const saveTxt = st.savesMin ? ` (saves ${st.savesMin}m)` : '';
-    rows.push(
-      `<div class="ds-kv"><span>${esc(st.label)}</span><strong>${esc(st.window)} · ${esc(st.durationHuman)}${esc(saveTxt)}</strong></div>`,
-    );
-  }
-
-  let notes = '';
-  if (vm.resort.caveat) notes += `<div class="ds-note-box"><strong>Data coverage:</strong> ${esc(vm.resort.caveat)}</div>`;
-  if (vm.resort.escapeNote) notes += `<div class="ds-note-box"><strong>Route note:</strong> ${esc(vm.resort.escapeNote)}</div>`;
-  if (vm.activeAlerts.length > 0) {
-    notes += `<div class="ds-note-box"><strong>NWS Alert:</strong> ${esc(vm.activeAlerts[0].headline || vm.activeAlerts[0].event)}</div>`;
-  }
-
-  const links =
-    `<div class="ds-links-row">` +
-    `<a href="api/v1/resorts/${esc(vm.resort.slug)}.json" target="_blank" rel="noopener">resort.json</a>` +
-    `<a href="api/v1/feeders.json" target="_blank" rel="noopener">feeders.json</a>` +
-    `<a href="api/v1/index.json" target="_blank" rel="noopener">index.json</a>` +
-    `<a href="llms.txt" target="_blank" rel="noopener">llms.txt</a>` +
-    `<a href="openapi.json" target="_blank" rel="noopener">openapi.json</a>` +
-    `<a href="https://www.cotrip.org/" target="_blank" rel="noopener">COtrip.org</a>` +
-    `</div>`;
-
-  body.innerHTML = `<div>${rows.join('')}</div>${notes}${links}`;
+  renderWhySheetContent({
+    titleEl: document.getElementById('ds-why-title'),
+    subEl: document.getElementById('ds-why-sub'),
+    bodyEl: document.getElementById('ds-why-body'),
+    vm,
+    activePt,
+    onJumpHour: (hr) => {
+      hidePopover('ds-why-pop');
+      selectHour(hr);
+    },
+  });
 }
 
 function renderPickers(vm) {
