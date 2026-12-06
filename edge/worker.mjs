@@ -15,6 +15,7 @@ import {
   buildMcpEvents,
   buildPassthroughEvent,
   insertEdgeEvents,
+  isAuthenticatedInternalRequest,
   sanitizeHumanBatch,
   shouldLogPassthrough,
   validateBeaconOrigin,
@@ -118,6 +119,7 @@ async function handleBeacon(request, env, nowMs) {
 async function handleMcp(request, env, ctx, fetchImpl, nowMs) {
   const baseUrl = env?.DRIVE_SKI_BASE_URL || 'https://drive.ski';
   const internalSecret = String(env?.INTERNAL_SECRET || '').trim();
+  const isInternalProbe = isAuthenticatedInternalRequest(request, internalSecret);
   const internalFetch = internalSecret
     ? (url, init = {}) => {
         const hdrs = new Headers(init.headers || {});
@@ -131,7 +133,9 @@ async function handleMcp(request, env, ctx, fetchImpl, nowMs) {
   }
 
   if (request.method === 'GET') {
-    scheduleFailOpenLog(env, ctx, buildMcpEvents(request, null, null, 200, nowMs));
+    if (!isInternalProbe) {
+      scheduleFailOpenLog(env, ctx, buildMcpEvents(request, null, null, 200, nowMs));
+    }
     return new Response(
       JSON.stringify(
         {
@@ -170,7 +174,9 @@ async function handleMcp(request, env, ctx, fetchImpl, nowMs) {
       (r) => r !== null,
     );
     const status = replies.length === 0 ? 202 : 200;
-    scheduleFailOpenLog(env, ctx, buildMcpEvents(request, body, replies, status, nowMs));
+    if (!isInternalProbe) {
+      scheduleFailOpenLog(env, ctx, buildMcpEvents(request, body, replies, status, nowMs));
+    }
     if (replies.length === 0) return new Response(null, { status: 202, headers: MCP_CORS_HEADERS });
     return new Response(JSON.stringify(replies), {
       status: 200,
@@ -180,7 +186,9 @@ async function handleMcp(request, env, ctx, fetchImpl, nowMs) {
 
   const reply = await handleMcpRequest(body, { baseUrl, fetchImpl: internalFetch });
   const status = reply === null ? 202 : 200;
-  scheduleFailOpenLog(env, ctx, buildMcpEvents(request, body, reply, status, nowMs));
+  if (!isInternalProbe) {
+    scheduleFailOpenLog(env, ctx, buildMcpEvents(request, body, reply, status, nowMs));
+  }
   if (reply === null) return new Response(null, { status: 202, headers: MCP_CORS_HEADERS });
   return new Response(JSON.stringify(reply), {
     status: 200,

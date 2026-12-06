@@ -17,13 +17,24 @@ const DEFAULT_SLUGS = new Set([
 
 const RESORT_ALIASES = {
   breckenridge: 'breck',
+  'breckenridge-ski-resort': 'breck',
+  'keystone-resort': 'keystone',
   'copper-mountain': 'copper',
+  'vail-mountain': 'vail',
+  'vail-resort': 'vail',
   'beaver-creek': 'bc',
   beavercreek: 'bc',
   'arapahoe-basin': 'abasin',
   'a-basin': 'abasin',
+  'a-basin-ski-area': 'abasin',
+  'loveland-ski-area': 'loveland',
   'winter-park': 'wp',
+  'winter-park-resort': 'wp',
   winterpark: 'wp',
+  'eldora-mountain': 'eldora',
+  'eldora-mountain-resort': 'eldora',
+  'steamboat-springs': 'steamboat',
+  'steamboat-resort': 'steamboat',
 };
 
 export function isValidGeohash(hash) {
@@ -118,7 +129,7 @@ export function haversineKm(lat1, lon1, lat2, lon2) {
 
 export function normalizeResortSlug(raw, validSlugs = DEFAULT_SLUGS) {
   if (typeof raw !== 'string') return null;
-  const clean = raw.trim().toLowerCase();
+  const clean = raw.trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/-+/g, '-');
   const mapped = RESORT_ALIASES[clean] || clean;
   return validSlugs.has(mapped) ? mapped : null;
 }

@@ -344,9 +344,41 @@ export function sanitizeHumanBatch(rawText, request, nowMs = Date.now()) {
   return { ok: true, status: 204, error: null, rows };
 }
 
+export function isAuthenticatedInternalRequest(request, internalSecret = '') {
+  const secret = String(internalSecret || '').trim();
+  if (!secret) return false;
+  const hdr = String(request?.headers?.get('X-DriveSki-Internal') || '').trim();
+  return Boolean(hdr && hdr === secret);
+}
+
+export function classifyMcpError(reply) {
+  if (!reply || typeof reply !== 'object') return null;
+  if (reply.error && typeof reply.error === 'object') {
+    const code = Number(reply.error.code);
+    if (code === -32600 || code === -32601 || code === -32602 || code === -32700) {
+      return { httpStatus: 400, errorKind: 'mcp_client_error', errorName: 'invalid_params' };
+    }
+    return { httpStatus: 500, errorKind: 'mcp_server_error', errorName: 'unclassified' };
+  }
+  if (!reply.result?.isError) return null;
+  const msg = String(reply.result?.content?.[0]?.text || '');
+  if (/^Unknown resort\b/i.test(msg)) {
+    return { httpStatus: 400, errorKind: 'mcp_client_error', errorName: 'invalid_resort' };
+  }
+  if (/^Unknown tool:/i.test(msg)) {
+    return { httpStatus: 400, errorKind: 'mcp_client_error', errorName: 'unknown_tool' };
+  }
+  if (/^Upstream HTTP \d+/i.test(msg)) {
+    return { httpStatus: 502, errorKind: 'mcp_upstream_error', errorName: 'upstream_http' };
+  }
+  if (/^Unable to build departure model\b/i.test(msg)) {
+    return { httpStatus: 500, errorKind: 'mcp_server_error', errorName: 'model_unavailable' };
+  }
+  return { httpStatus: 500, errorKind: 'mcp_server_error', errorName: 'unclassified' };
+}
+
 export function shouldLogPassthrough(pathname, request, internalSecret = '') {
-  const internalHdr = request.headers.get('X-DriveSki-Internal') || '';
-  if (internalSecret && internalHdr && internalHdr === internalSecret) {
+  if (isAuthenticatedInternalRequest(request, internalSecret)) {
     return { log: false, isFirstPartyPwa: 0 };
   }
 
@@ -472,7 +504,7 @@ export function buildMcpEvents(request, parsedBody, rpcReplies, httpStatus, nowM
     const clientName = clipStr(item.params?.clientInfo?.name, 48) || '';
     const family = classifyAgentFamily(ua, clientName);
     const reply = item.id !== undefined ? replyMap.get(item.id) : null;
-    const hasError = Boolean(reply?.error || reply?.result?.isError);
+    const errInfo = classifyMcpError(reply);
 
     if (method === 'tools/call') {
       const toolName = clipStr(item.params?.name, 48) || 'unknown_tool';
@@ -492,7 +524,10 @@ export function buildMcpEvents(request, parsedBody, rpcReplies, httpStatus, nowM
         if (safeOrigin.origin_hub_id) props.origin_hub_id = safeOrigin.origin_hub_id;
         if (safeOrigin.origin_zone) props.origin_zone = safeOrigin.origin_zone;
       }
-      if (hasError) props.error_kind = 'mcp_tool_error';
+      if (errInfo) {
+        props.error_kind = errInfo.errorKind;
+        props.error_name = errInfo.errorName;
+      }
 
       rows.push({
         event_uuid: makeUuid('mc'),
@@ -507,11 +542,21 @@ export function buildMcpEvents(request, parsedBody, rpcReplies, httpStatus, nowM
         agent_family: family,
         endpoint: '/mcp',
         tool_name: toolName,
-        http_status: hasError ? 500 : httpStatus,
+        http_status: errInfo ? errInfo.httpStatus : httpStatus,
         is_first_party_pwa: 0,
         props_json: JSON.stringify(props),
       });
     } else if (method === 'initialize' || method === 'tools/list') {
+      const discProps = {
+        page_path: '/mcp',
+        used_date_mt: clock.used_date_mt,
+        used_dow_mt: clock.used_dow_mt,
+        used_hour_mt: clock.used_hour_mt,
+      };
+      if (errInfo) {
+        discProps.error_kind = errInfo.errorKind;
+        discProps.error_name = errInfo.errorName;
+      }
       rows.push({
         event_uuid: makeUuid('mc'),
         event_name: 'agent_mcp_discovery',
@@ -525,14 +570,9 @@ export function buildMcpEvents(request, parsedBody, rpcReplies, httpStatus, nowM
         agent_family: family,
         endpoint: '/mcp',
         tool_name: method === 'initialize' ? 'mcp_initialize' : 'mcp_list_tools',
-        http_status: hasError ? 400 : httpStatus,
+        http_status: errInfo ? errInfo.httpStatus : httpStatus,
         is_first_party_pwa: 0,
-        props_json: JSON.stringify({
-          page_path: '/mcp',
-          used_date_mt: clock.used_date_mt,
-          used_dow_mt: clock.used_dow_mt,
-          used_hour_mt: clock.used_hour_mt,
-        }),
+        props_json: JSON.stringify(discProps),
       });
     }
   }

@@ -5,9 +5,11 @@ import {
   EDGE_EVENT_COLUMNS,
   MAX_BEACON_BYTES,
   classifyAgentFamily,
+  classifyMcpError,
   parseCoarseClientUa,
 } from '../edge/telemetry.mjs';
 import { createEdgeHandler } from '../edge/worker.mjs';
+import { normalizeResortSlug } from '../js/geohash.js';
 
 function makeFakeD1({ shouldThrow = false } = {}) {
   const inserted = [];
@@ -337,4 +339,87 @@ test('agent family and coarse client UA classifiers cover key ecosystems cleanly
     os_name: 'Android',
     browser_name: 'Chrome',
   });
+});
+
+test('normalizeResortSlug handles spaced names cleanly and MCP error classifier separates 400 client input from 502/500 server faults', async () => {
+  assert.equal(normalizeResortSlug('Winter Park'), 'wp');
+  assert.equal(normalizeResortSlug('Beaver Creek'), 'bc');
+  assert.equal(normalizeResortSlug('Arapahoe Basin'), 'abasin');
+  assert.equal(normalizeResortSlug('A Basin'), 'abasin');
+  assert.equal(normalizeResortSlug('Copper Mountain'), 'copper');
+  assert.equal(normalizeResortSlug('Steamboat Springs'), 'steamboat');
+  assert.equal(normalizeResortSlug('Loveland Ski Area'), 'loveland');
+  assert.equal(normalizeResortSlug('Eldora Mountain'), 'eldora');
+  assert.equal(normalizeResortSlug(''), null);
+  assert.equal(normalizeResortSlug('🏔️'), null);
+
+  assert.deepEqual(classifyMcpError({ result: { isError: true, content: [{ text: 'Unknown resort. Valid slugs: breck' }] } }), {
+    httpStatus: 400,
+    errorKind: 'mcp_client_error',
+    errorName: 'invalid_resort',
+  });
+  assert.deepEqual(classifyMcpError({ result: { isError: true, content: [{ text: 'Upstream HTTP 503 for api/v1/resorts/breck.json' }] } }), {
+    httpStatus: 502,
+    errorKind: 'mcp_upstream_error',
+    errorName: 'upstream_http',
+  });
+  assert.deepEqual(classifyMcpError({ result: { isError: true, content: [{ text: 'Unexpected boom' }] } }), {
+    httpStatus: 500,
+    errorKind: 'mcp_server_error',
+    errorName: 'unclassified',
+  });
+
+  const db = makeFakeD1();
+  const ctx = makeFakeCtx();
+  const failingOrigin = async () => new Response('missing', { status: 404 });
+  const worker = createEdgeHandler({ fetchImpl: failingOrigin, nowFn: () => Date.parse('2026-12-06T22:00:00Z') });
+
+  // 1. Unknown resort from external registry scanner -> logged as 400 mcp_client_error / invalid_resort (NOT 500!)
+  await worker.fetch(
+    attachCf(new Request('https://drive.ski/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_ski_departure', arguments: { resort: 'not-a-resort' } } }),
+    })),
+    { ANALYTICS_DB: db, INTERNAL_SECRET: 'probe-sec' },
+    ctx,
+  );
+  // 2. Real upstream 404 on valid resort -> logged as 502 mcp_upstream_error / upstream_http
+  await worker.fetch(
+    attachCf(new Request('https://drive.ski/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_ski_departure', arguments: { resort: 'Winter Park' } } }),
+    })),
+    { ANALYTICS_DB: db, INTERNAL_SECRET: 'probe-sec' },
+    ctx,
+  );
+  // 3. Authenticated internal health probe -> ZERO rows logged (zero probe self-pollution)
+  await worker.fetch(
+    attachCf(new Request('https://drive.ski/mcp', {
+      method: 'GET',
+      headers: { 'X-DriveSki-Internal': 'probe-sec' },
+    })),
+    { ANALYTICS_DB: db, INTERNAL_SECRET: 'probe-sec' },
+    ctx,
+  );
+  await worker.fetch(
+    attachCf(new Request('https://drive.ski/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-DriveSki-Internal': 'probe-sec' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_resorts', arguments: {} } }),
+    })),
+    { ANALYTICS_DB: db, INTERNAL_SECRET: 'probe-sec' },
+    ctx,
+  );
+  await ctx.flush();
+
+  assert.equal(db.inserted.length, 2);
+  assert.equal(db.inserted[0].http_status, 400);
+  assert.equal(JSON.parse(db.inserted[0].props_json).error_kind, 'mcp_client_error');
+  assert.equal(JSON.parse(db.inserted[0].props_json).error_name, 'invalid_resort');
+  assert.equal(db.inserted[1].http_status, 502);
+  assert.equal(JSON.parse(db.inserted[1].props_json).error_kind, 'mcp_upstream_error');
+  assert.equal(JSON.parse(db.inserted[1].props_json).error_name, 'upstream_http');
+  assert.equal(JSON.parse(db.inserted[1].props_json).resort, 'wp');
 });
