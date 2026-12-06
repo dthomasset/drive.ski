@@ -628,14 +628,38 @@ test('why_sheet builds route-aware ribbons for US-6, I-70, US-285, US-24, CO-119
   assert.equal(us6Eb.ribbon[us6Eb.ribbon.length - 1].isUs6, true);
   assert.equal(us6Eb.rightLabel, 'Golden (US-6)');
 
-  // 2. US-6 Clear Creek when virtual detectors absent: clean neutral muted bar + I-70 MP 244->205
+  // 2. US-6 Clear Creek when virtual detectors absent: honest modeled US-6 status + live I-70 MP 244->205
   const us6Muted = buildCorridorSegments(liveI70Wb, { slug: 'breck', short: 'Breck', corridorId: 'I-70' }, 'wb', {
-    activePt: { gateway: 'g_us6_golden', route: 'US-6 Clear Creek', routeShort: 'US-6' },
+    activePt: { gateway: 'g_us6_golden', route: 'US-6 Clear Creek', routeShort: 'US-6', note: 'I-70 diversion spillover' },
     liveRoutes: {},
   });
   assert.equal(us6Muted.ribbon[0].status, 'UNMEASURED');
-  assert.equal(us6Muted.highlights[0].speedText, 'No live speed');
+  assert.equal(us6Muted.highlights[0].speedText, 'Open · I-70 spillover');
   assert.equal(us6Muted.ribbon.some((s) => s.status === 'CLOSED'), false);
+
+  // 2b. Regression: EB I-70 -> US-6 with 97% live coverage but only >MP 244 stretches in worst_stretches
+  // NEVER falls back to 'No live speed sensors'; renders EB title + measured I-70 fallback ribbon + US-6 leg
+  const liveI70EastOnly = {
+    status: 'SLOW',
+    has_closure: false,
+    coverage_pct: 97.1,
+    mean_mph: 61.2,
+    freshness_s: 20,
+    blocked_stretches: [],
+    worst_stretches: [
+      { status: 'SLOW', mp_from: 244, mp_to: 249, mean_speed_mph: 33.9, min_speed_mph: 28.3, provenance: 'MEASURED' },
+      { status: 'SLOW', mp_from: 255, mp_to: 260, mean_speed_mph: 31.6, min_speed_mph: 7.9, provenance: 'MEASURED' },
+    ],
+  };
+  const us6EbFallback = buildCorridorSegments(liveI70EastOnly, { slug: 'breck', short: 'Breck', corridorId: 'I-70' }, 'eb', {
+    activePt: { gateway: 'g_us6_golden', route: 'US-6 Clear Creek', routeShort: 'US-6' },
+    liveRoutes: { g_us6_golden: { measured: false, has_closure: false, road_condition: 'icy', incidents: [] } },
+  });
+  assert.equal(us6EbFallback.unmeasured, false);
+  assert.equal(us6EbFallback.title, 'Live I-70 → US-6 from Breck');
+  assert.equal(us6EbFallback.ribbon.length, 2);
+  assert.equal(us6EbFallback.highlights[0].speedText, '61 mph flowing');
+  assert.equal(us6EbFallback.highlights[1].speedText, 'Open · Icy');
 
   // 3. I-70 Floyd Hill shows full C-470 (MP 259) -> resort exit including El Rancho MP 250-252
   const i70Full = buildCorridorSegments(liveI70Wb, { slug: 'breck', short: 'Breck', corridorId: 'I-70' }, 'wb', {
@@ -678,6 +702,8 @@ test('why_sheet builds route-aware ribbons for US-6, I-70, US-285, US-24, CO-119
   });
   assert.equal(co72Unm.unmeasured, true);
   assert.equal(co72Unm.corridorId, 'CO-72');
+  assert.match(co72Unm.message, /Open \(no closures\)/);
+  assert.doesNotMatch(co72Unm.message, /No live speed sensors/i);
 
   // 6. US-40 Berthoud renders ONLY US-40 live bar
   const us40Seg = buildCorridorSegments({ coverage_pct: 0, has_closure: false }, { slug: 'wp', short: 'Winter Park', corridorId: 'US-40' }, 'wb', {

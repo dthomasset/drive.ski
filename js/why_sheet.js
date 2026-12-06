@@ -277,7 +277,21 @@ function buildRadarCorridorSlice(liveDir, resort, dir, maxMpOverride = null) {
   return { isI70, corridorId, minMp, maxMp, ribbon, highlights };
 }
 
-function buildStandaloneRouteSegments(liveRoute, routeKey, resort, dir, fallbackLiveDir) {
+function synthesizeUnmeasuredMessage(liveRoute, resort, activePt, fallbackLiveDir) {
+  const parts = [(liveRoute?.incidents || []).length > 0 ? 'Open · incident active' : 'Open (no closures)'];
+  const cond = formatRoadCondition(liveRoute?.road_condition || fallbackLiveDir?.road_condition);
+  if (cond) parts.push(cond.text);
+  parts.push(
+    /spillover/i.test(activePt?.note || '')
+      ? 'I-70 spillover factored in'
+      : /historical_counts/.test(resort?.trafficModel || '')
+        ? 'est. from traffic counts & weather'
+        : 'baseline time + live weather/closures',
+  );
+  return parts.join(' · ');
+}
+
+function buildStandaloneRouteSegments(liveRoute, routeKey, resort, dir, fallbackLiveDir, activePt) {
   const meta = ROUTE_DISPLAY_META[routeKey];
   if (!meta) return null;
 
@@ -410,87 +424,76 @@ function buildStandaloneRouteSegments(liveRoute, routeKey, resort, dir, fallback
     routeKey,
     title: `Live ${meta.label}`,
     freshLabel: formatFreshAge(liveRoute?.freshness_s ?? fallbackLiveDir?.freshness_s),
-    message: `No live speed sensors on ${meta.label}`,
+    message: synthesizeUnmeasuredMessage(liveRoute, resort, activePt, fallbackLiveDir),
     ribbon: [],
     highlights: [],
   };
 }
 
-function buildUs6PlusI70Segments(liveDir, resort, dir, liveUs6) {
+function buildI70FallbackSlice(liveDir, resort, dir, maxMp) {
+  if (Number(liveDir?.coverage_pct ?? 0) <= 0) return null;
+  const { isI70, clipLo, clipHi } = corridorClipBounds(resort, maxMp);
+  const rawStatus = normalizeStatus(liveDir.status);
+  if (rawStatus === 'NO_DATA') return null;
+  const meanMph = Number.isFinite(liveDir.mean_mph) ? Math.round(liveDir.mean_mph) : null;
+  const status = rawStatus === 'SLOW' && meanMph !== null && meanMph >= 50 ? 'FLOWING' : rawStatus;
+  const lenMi = Math.max(1, clipHi - clipLo);
+  return {
+    isI70, corridorId: 'I-70', minMp: clipLo, maxMp: clipHi,
+    ribbon: [{ mpLo: clipLo, mpHi: clipHi, status, meanMph, minMph: meanMph, lenMi }],
+    highlights: [{
+      label: nameCorridorStretch('I-70', clipLo, clipHi, dir),
+      mpRange: `MP ${Math.round(clipLo)}-${Math.round(clipHi)}`,
+      status, speedText: formatRouteSpeedText(status, meanMph, meanMph),
+    }],
+  };
+}
+
+function buildUs6PlusI70Segments(liveDir, resort, dir, liveUs6, activePt) {
+  const destName = resort?.short || 'Resort';
+  const dirTitle = dir === 'wb' ? `Live US-6 → I-70 to ${destName}` : `Live I-70 → US-6 from ${destName}`;
   const us6Measured = Boolean(liveUs6 && (liveUs6.measured || liveUs6.has_closure));
+  const us6MpRange = dir === 'wb' ? 'Golden → Exit 244' : 'Exit 244 → Golden';
   let us6Ribbon;
   let us6Highlight;
-  const us6MpRange = dir === 'wb' ? 'Golden → Exit 244' : 'Exit 244 → Golden';
-
   if (us6Measured) {
     const us6Status = liveUs6.has_closure ? 'CLOSED' : normalizeStatus(liveUs6.status);
     const stations = Array.isArray(liveUs6.stations) ? liveUs6.stations : [];
-    if (stations.length > 0) {
-      const perLen = Number((US6_CLEAR_CREEK_LEN_MI / stations.length).toFixed(2));
-      const anyClosed = stations.some((s) => normalizeStatus(s.status) === 'CLOSED');
-      us6Ribbon = stations.map((s) => ({
-        status: liveUs6.has_closure && !anyClosed ? 'CLOSED' : normalizeStatus(s.status),
-        lenMi: perLen,
-        isUs6: true,
-        label: s.label,
-        mp: s.mp,
-      }));
-    } else {
-      us6Ribbon = [{ status: us6Status, lenMi: US6_CLEAR_CREEK_LEN_MI, isUs6: true }];
-    }
-    us6Highlight = {
-      label: 'US-6 Clear Creek',
-      mpRange: us6MpRange,
-      status: us6Status,
-      speedText: formatRouteSpeedText(us6Status, liveUs6.mean_mph, liveUs6.min_mph),
-    };
+    const perLen = stations.length > 0 ? Number((US6_CLEAR_CREEK_LEN_MI / stations.length).toFixed(2)) : US6_CLEAR_CREEK_LEN_MI;
+    const anyClosed = stations.some((s) => normalizeStatus(s.status) === 'CLOSED');
+    us6Ribbon = stations.length > 0
+      ? stations.map((s) => ({ status: liveUs6.has_closure && !anyClosed ? 'CLOSED' : normalizeStatus(s.status), lenMi: perLen, isUs6: true, label: s.label, mp: s.mp }))
+      : [{ status: us6Status, lenMi: US6_CLEAR_CREEK_LEN_MI, isUs6: true }];
+    us6Highlight = { label: 'US-6 Clear Creek', mpRange: us6MpRange, status: us6Status, speedText: formatRouteSpeedText(us6Status, liveUs6.mean_mph, liveUs6.min_mph) };
   } else {
+    const us6Cond = formatRoadCondition(liveUs6?.road_condition);
+    const us6SpeedText = /spillover/i.test(activePt?.note || '')
+      ? 'Open · I-70 spillover'
+      : (liveUs6?.incidents || []).length > 0 ? 'Open · incident active' : us6Cond ? `Open · ${us6Cond.text}` : 'Open · modeled';
     us6Ribbon = [{ status: 'UNMEASURED', lenMi: US6_CLEAR_CREEK_LEN_MI, isUs6: true }];
-    us6Highlight = {
-      label: 'US-6 Clear Creek',
-      mpRange: us6MpRange,
-      status: 'UNMEASURED',
-      speedText: 'No live speed',
-    };
+    us6Highlight = { label: 'US-6 Clear Creek', mpRange: us6MpRange, status: 'UNMEASURED', speedText: us6SpeedText };
   }
 
-  const i70Slice = buildRadarCorridorSlice(liveDir, resort, dir, I70_US6_JUNCTION_MP);
+  const i70Slice = buildRadarCorridorSlice(liveDir, resort, dir, I70_US6_JUNCTION_MP) || buildI70FallbackSlice(liveDir, resort, dir, I70_US6_JUNCTION_MP);
   if (!i70Slice && !us6Measured) {
     return {
-      unmeasured: true,
-      corridorId: 'US-6',
-      routeKey: 'g_us6_golden',
-      title: 'Live US-6 → I-70',
+      unmeasured: true, corridorId: 'US-6', routeKey: 'g_us6_golden', title: dirTitle,
       freshLabel: formatFreshAge(liveDir?.freshness_s),
-      message: 'No live speed sensors on US-6 Clear Creek or I-70',
-      ribbon: [],
-      highlights: [],
+      message: synthesizeUnmeasuredMessage(liveUs6, resort, activePt, liveDir), ribbon: [], highlights: [],
     };
   }
-
   const i70Ribbon = i70Slice ? i70Slice.ribbon : [];
-  const ribbon = dir === 'wb' ? [...us6Ribbon, ...i70Ribbon] : [...i70Ribbon, ...us6Ribbon];
   const i70Highlights = i70Slice ? i70Slice.highlights.slice(0, 2) : [];
-  const highlights = [us6Highlight, ...i70Highlights];
-
-  const westEnd = i70Slice
-    ? `${nearestLandmark(i70Slice.minMp)} (MP ${Math.round(i70Slice.minMp)})`
-    : 'US-6 Jct (MP 244)';
+  const westEnd = i70Slice ? `${nearestLandmark(i70Slice.minMp)} (MP ${Math.round(i70Slice.minMp)})` : 'US-6 Jct (MP 244)';
   const eastEnd = 'Golden (US-6)';
-  const destName = resort?.short || 'Resort';
-
   return {
-    unmeasured: false,
-    corridorId: 'US-6',
-    routeKey: 'g_us6_golden',
-    title: dir === 'wb' ? `Live US-6 → I-70 to ${destName}` : `Live I-70 → US-6 from ${destName}`,
+    unmeasured: false, corridorId: 'US-6', routeKey: 'g_us6_golden', title: dirTitle,
     dirLabel: dir === 'wb' ? 'Westbound' : 'Eastbound',
     freshLabel: formatFreshAge(minFreshnessS(liveDir?.freshness_s, liveUs6?.freshness_s)),
-    leftLabel: dir === 'wb' ? eastEnd : westEnd,
-    midLabel: i70Slice ? 'US-6 Jct (MP 244)' : '',
+    leftLabel: dir === 'wb' ? eastEnd : westEnd, midLabel: i70Slice ? 'US-6 Jct (MP 244)' : '',
     rightLabel: dir === 'wb' ? westEnd : eastEnd,
-    ribbon,
-    highlights,
+    ribbon: dir === 'wb' ? [...us6Ribbon, ...i70Ribbon] : [...i70Ribbon, ...us6Ribbon],
+    highlights: dir === 'wb' ? [us6Highlight, ...i70Highlights] : [...i70Highlights, us6Highlight],
   };
 }
 
@@ -502,15 +505,15 @@ export function buildCorridorSegments(liveDir, resort, dir = 'wb', opts = {}) {
   const routeKey = resolveRouteKey(activePt, resort);
 
   if (routeKey in ROUTE_DISPLAY_META) {
-    return buildStandaloneRouteSegments(liveRoutes?.[routeKey] || null, routeKey, resort, dir, liveDir);
+    return buildStandaloneRouteSegments(liveRoutes?.[routeKey] || null, routeKey, resort, dir, liveDir, activePt);
   }
 
   if (resort?.corridorId === 'US-40') {
-    return buildStandaloneRouteSegments(liveRoutes?.corridor_us40 || null, 'corridor_us40', resort, dir, liveDir);
+    return buildStandaloneRouteSegments(liveRoutes?.corridor_us40 || null, 'corridor_us40', resort, dir, liveDir, activePt);
   }
 
   if (routeKey === 'g_us6_golden') {
-    return buildUs6PlusI70Segments(liveDir, resort, dir, liveRoutes?.g_us6_golden || null);
+    return buildUs6PlusI70Segments(liveDir, resort, dir, liveRoutes?.g_us6_golden || null, activePt);
   }
 
   if (!liveDir) return null;
@@ -524,7 +527,7 @@ export function buildCorridorSegments(liveDir, resort, dir = 'wb', opts = {}) {
         corridorId,
         routeKey,
         freshLabel: formatFreshAge(liveDir.freshness_s),
-        message: `No live CDOT radar speed sensors on ${corridorId}`,
+        message: synthesizeUnmeasuredMessage(null, resort, activePt, liveDir),
         ribbon: [],
         highlights: [],
       };
