@@ -1,6 +1,6 @@
 /* drive.ski service worker: cache-first static shell, network-first live telemetry */
-const SHELL_CACHE = 'drive-ski-shell-v10';
-const DATA_CACHE = 'drive-ski-data-v10';
+const SHELL_CACHE = 'drive-ski-shell-v12';
+const DATA_CACHE = 'drive-ski-data-v12';
 
 const SHELL_URLS = [
   './',
@@ -9,10 +9,13 @@ const SHELL_URLS = [
   './agents.html',
   './manifest.webmanifest',
   './styles/app.css',
+  './js/analytics.js',
   './js/app.js',
   './js/curve.js',
   './js/geohash.js',
   './js/places_search.js',
+  './js/sheets/receipts.js',
+  './js/sheets/receipts_data.js',
   './js/view_model.js',
   './js/why_sheet.js',
   './icons/icon.svg',
@@ -43,6 +46,20 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.endsWith('/js/analytics.js')) {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(SHELL_CACHE).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req)),
+    );
+    return;
+  }
 
   if (url.pathname.includes('/api/v1/')) {
     event.respondWith(

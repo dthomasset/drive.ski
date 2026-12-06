@@ -29,6 +29,14 @@ import {
 import { looksLikeStreetQuery, searchLocalPlaces } from '../js/places_search.js';
 import { buildCorridorSegments, extractRoadPills } from '../js/why_sheet.js';
 import { buildWaveCurveSvg } from '../js/curve.js';
+import {
+  buildErrorHistogramBins,
+  clusterDotObservations,
+} from '../js/sheets/receipts_data.js';
+import {
+  buildReceiptsPlotSvg,
+  buildReceiptsViewModel,
+} from '../js/sheets/receipts.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -757,6 +765,7 @@ test('observed actuals resolve door-to-door per geohash and render Option 3 soli
   assert.match(defRes.svg, /stroke-dasharray="4 3\.5"/);
   assert.match(defRes.svg, />Observed</);
   assert.match(defRes.svg, />Forecast</);
+  assert.match(defRes.svg, /text-anchor="start"[^>]*>Free flow /);
   assert.match(defRes.svg, new RegExp(`${formatDurationHuman(h6.actualS)} actual`));
   assert.doesNotMatch(defRes.svg, />Now</); // suppressed because selector sits on 8a boundary!
 
@@ -785,6 +794,51 @@ test('observed actuals resolve door-to-door per geohash and render Option 3 soli
   assert.doesNotMatch(plainRes.svg, />Observed</);
 });
 
+test('receipts sheet globs observations within 10m on Today and switches to 5m Scale B histogram at volume', () => {
+  const clusters = clusterDotObservations([-12, -6, 4, 21]);
+  assert.equal(clusters.length, 3);
+  assert.equal(clusters[0].count, 2);
+  assert.equal(clusters[1].count, 1);
+  assert.equal(clusters[2].count, 1);
+  for (let i = 1; i < clusters.length; i += 1) {
+    assert.ok(clusters[i].x - clusters[i - 1].x >= clusters[i].r + clusters[i - 1].r);
+  }
+
+  const todayPlot = buildReceiptsPlotSvg([-12, -6, 4, 21], 'today');
+  assert.equal(todayPlot.mode, 'dots');
+  assert.match(todayPlot.svg, />2</);
+
+  const manyErrors = Array.from({ length: 24 }, (_, i) => ((i % 7) - 3) * 5);
+  const bins = buildErrorHistogramBins(manyErrors);
+  assert.equal(bins.length, 12);
+  assert.equal(bins.reduce((s, b) => s + b.count, 0), 24);
+  const monthPlot = buildReceiptsPlotSvg(manyErrors, 'month');
+  assert.equal(monthPlot.mode, 'histogram');
+  assert.match(monthPlot.svg, /<rect /);
+
+  const syntheticReceipts = {
+    local_time: '2026-12-06 12:15 MST',
+    summary: { model_rev: 'rev2' },
+    graded_receipts: [
+      { target_date: '2026-12-06', label: 'I-70 WB -> Vail', freeze_tag: 'd0_am', best_window: '6:00 AM - 7:00 AM', predicted_trunk_human: '1h32m', actual_trunk_human: '1h22m', error_min: -10 },
+      { target_date: '2026-12-06', label: 'I-70 WB -> Vail', freeze_tag: 'd1_eve', best_window: '6:00 AM - 7:00 AM', predicted_trunk_human: '1h35m', actual_trunk_human: '1h22m', error_min: -13 },
+      { target_date: '2026-12-03', label: 'I-70 WB -> Breckenridge', freeze_tag: 'd0_am', best_window: '7:00 AM - 8:00 AM', predicted_trunk_human: '1h35m', actual_trunk_human: '1h30m', error_min: -5 },
+      { target_date: '2026-11-20', label: 'Breckenridge -> I-70 EB', freeze_tag: 'd0_am', best_window: '4:00 PM - 5:00 PM', predicted_trunk_human: '1h40m', actual_trunk_human: '1h58m', error_min: 18 },
+    ],
+    hourly_postmortems: [
+      { target_date: '2026-12-06', label: 'I-70 WB -> Breckenridge', hour_label: '9:00 AM', error_min: -140, model_rev: '' },
+    ],
+    pending_calls: [],
+  };
+  const vmToday = buildReceiptsViewModel(syntheticReceipts, 'today');
+  const vmWeek = buildReceiptsViewModel(syntheticReceipts, 'week');
+  const vmMonth = buildReceiptsViewModel(syntheticReceipts, 'month');
+  assert.equal(vmToday.count, 1);
+  assert.equal(vmWeek.count, 2);
+  assert.equal(vmMonth.count, 3);
+  assert.equal(vmMonth.within15Count, 2);
+});
+
 test('public repository files contain zero em-dashes, PII, or banned vendor names', () => {
   const files = [
     'index.html',
@@ -797,10 +851,13 @@ test('public repository files contain zero em-dashes, PII, or banned vendor name
     'manifest.webmanifest',
     'sw.js',
     'styles/app.css',
+    'js/analytics.js',
     'js/geohash.js',
     'js/view_model.js',
     'js/curve.js',
     'js/places_search.js',
+    'js/sheets/receipts.js',
+    'js/sheets/receipts_data.js',
     'js/why_sheet.js',
     'js/app.js',
     'mcp/tools.mjs',
@@ -808,7 +865,7 @@ test('public repository files contain zero em-dashes, PII, or banned vendor name
     'mcp/worker.mjs',
     'mcp/package.json',
   ];
-  const banned = [/\u2014/, /&mdash;/i, /\bpoplar\b/i, /\bthomasset\b/i, /open-meteo/i, /TOMTOM_API_KEY|HERE_API_KEY/i];
+  const banned = [/\u2014/, /&mdash;/i, /\bpoplar\b/i, /\bthomasset\b/i, /open-meteo/i, /cotrip\.org/i, /TOMTOM_API_KEY|HERE_API_KEY/i];
   for (const rel of files) {
     const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     for (const rx of banned) {

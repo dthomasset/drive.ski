@@ -92,6 +92,53 @@
     }
     .ds-inline-link { color: var(--green); text-decoration: none; }
     .ds-inline-link:hover { text-decoration: underline; }
+    .ds-optout-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 14px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #ffffff;
+    }
+    .ds-optout-label {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      cursor: pointer;
+    }
+    .ds-optout-label strong { color: var(--ink); font-size: 14.5px; }
+    .ds-optout-label span { color: var(--muted); font-size: 13px; line-height: 1.4; }
+    .ds-switch {
+      appearance: none;
+      -webkit-appearance: none;
+      position: relative;
+      inline-size: 46px;
+      block-size: 28px;
+      flex: 0 0 auto;
+      border-radius: 999px;
+      background: #d6d3cb;
+      border: 1px solid rgba(20, 24, 36, 0.14);
+      cursor: pointer;
+      accent-color: var(--green);
+      transition: background 150ms ease;
+    }
+    .ds-switch::after {
+      content: '';
+      position: absolute;
+      inset-block-start: 2px;
+      inset-inline-start: 2px;
+      inline-size: 22px;
+      block-size: 22px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+      transition: transform 150ms ease;
+    }
+    .ds-switch:checked { background: var(--green); }
+    .ds-switch:checked::after { transform: translateX(18px); }
+    .ds-switch:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
   </style>
 </head>
 <body>
@@ -103,9 +150,9 @@
 
     <main class="ds-about-main">
       <section>
-        <h1 class="ds-about-h1">Private neighborhood links. Zero tracking.</h1>
+        <h1 class="ds-about-h1">Private neighborhood links. No cookies. No ad tracking.</h1>
         <p class="ds-about-lead">
-          drive.ski computes a custom ski-day departure curve for your part of Colorado inside your browser, with no accounts, no cookies, no analytics scripts, and no address database.
+          drive.ski computes a custom ski-day departure curve for your part of Colorado inside your browser, with no accounts, no cookies, no ad-tech trackers, and no street-address database.
         </p>
       </section>
 
@@ -124,11 +171,19 @@
       <section class="ds-about-sec">
         <h2>What talks to the network (honest disclosure)</h2>
         <ul class="ds-about-list">
-          <li><strong>drive.ski servers:</strong> Static files only. Every visitor downloads the exact same public corridor JSON feeds. drive.ski has no backend user database, no login, and never receives your street address or GPS coordinates.</li>
-          <li><strong>Self-hosted Colorado autocomplete:</strong> Typing a Colorado city, town, area, or 5-digit ZIP code searches a bundled 21 KB static file (<span class="ds-about-code">api/v1/places.json</span>, built from public-domain US Census 2024 Gazetteer data) 100% locally inside your browser. Zero keystrokes are sent to any external server while typing.</li>
+          <li><strong>drive.ski static feeds:</strong> Every visitor downloads the exact same public corridor JSON feeds from GitHub Pages. drive.ski has no login and never receives your street address or GPS coordinates.</li>
+          <li><strong>First-party anonymous product analytics (zero cookies, opt-out below):</strong> To measure which corridors, resorts, and departure windows skiers actually check so we can improve forecast accuracy, drive.ski sends lightweight, zero-cookie usage beacons directly from our own code (no third-party analytics SDKs, no session recording, no autocapture) to PostHog US Cloud with raw IP discard enabled. Each beacon may include an anonymous random browser ID in <span class="ds-about-code">localStorage</span>, a coarse 4-character metro box (~24 x 12 miles, never your 6-character link zone), your selected resort, direction, target date/hour, referrer domain and UTM campaign tags (on session start), coarse screen size bucket and installed-app flag, sanitized non-address search misses (for example an unlisted town or resort name, never street addresses or numbers), client error file/line diagnostics, and city/state derived before your IP is discarded. Street addresses, house numbers, GPS coordinates, and URL query strings are never sent.</li>
+          <li><strong>Self-hosted Colorado autocomplete:</strong> Typing a Colorado city, town, area, or 5-digit ZIP code searches a bundled 21 KB static file (<span class="ds-about-code">api/v1/places.json</span>, built from public-domain US Census 2024 Gazetteer data) locally inside your browser. Street addresses and house numbers never leave your device while typing; unless analytics is opted out, an unrecognized non-address town or resort search (after a brief pause) logs a sanitized miss term so we know which places to add.</li>
           <li><strong>Opt-in street lookup:</strong> Only if you explicitly tap <em>Search exact street via OpenStreetMap</em> for a specific street number does your browser send that single query (and your IP address) to OpenStreetMap's public Photon geocoder (<span class="ds-about-code">photon.komoot.io</span>), a third-party service we do not control. Once you pick a result, your browser converts it locally to a 6-character zone and discards the street address. City pills, ZIPs, GPS, coordinate strings, and saved short links never call Photon.</li>
-          <li><strong>Local browser storage:</strong> Your device stores only three fields locally: last resort, direction (<span class="ds-about-code">wb</span> or <span class="ds-about-code">eb</span>), and your 6-character zone code.</li>
+          <li><strong>Local browser storage:</strong> Your device stores your last resort, direction (<span class="ds-about-code">wb</span> or <span class="ds-about-code">eb</span>), 6-character zone code, and (unless opted out) an anonymous random visitor ID for return-visit counts. Zero cookies are set.</li>
         </ul>
+        <div class="ds-optout-row">
+          <label class="ds-optout-label" for="ds-analytics-toggle">
+            <strong>Anonymous product analytics</strong>
+            <span id="ds-analytics-status">Enabled (zero cookies, no street addresses or raw IPs). Toggle off to stop all beacons from this browser.</span>
+          </label>
+          <input id="ds-analytics-toggle" class="ds-switch" type="checkbox" switch checked aria-describedby="ds-analytics-status" />
+        </div>
       </section>
 
       <section class="ds-about-sec">
@@ -147,10 +202,10 @@
       <section class="ds-about-sec">
         <h2>Data sources, limits &amp; open agent feeds</h2>
         <p>
-          Sources: Colorado Department of Transportation (CDOT COtrip, Wavetronix radar, OpenTMS incidents, RWIS, OTIS continuous counters), NOAA / National Weather Service (17 U.S.C. 105 Public Domain), and OpenStreetMap / OSRM road baselines (ODbL Produced Works).
+          Sources: Colorado Department of Transportation (Wavetronix radar, OpenTMS incidents, RWIS, OTIS continuous counters), NOAA / National Weather Service (17 U.S.C. 105 Public Domain), live highway flow feeds, and OpenStreetMap / OSRM road baselines (ODbL Produced Works).
         </p>
         <p>
-          Some secondary canyons (such as CO-119 and CO-72 to Eldora) lack live CDOT radar speed sensors and historical counters. On those corridors, drive.ski lowers confidence and surfaces the coverage caveat instead of fabricating traffic. Always verify live closures and traction laws at <a href="https://www.cotrip.org/" target="_blank" rel="noopener" class="ds-inline-link">COtrip.org</a> before departing.
+          Some secondary canyons lack historical traffic counters. On those corridors, drive.ski lowers future-day confidence and surfaces the coverage caveat instead of fabricating congestion. Always verify live road closures and traction laws before departing.
         </p>
         <div class="ds-links-row">
           <a href="api/v1/index.json">index.json</a>
@@ -164,5 +219,26 @@
       </section>
     </main>
   </div>
+  <script type="module">
+    import { analytics } from './js/analytics.js';
+
+    const toggle = document.getElementById('ds-analytics-toggle');
+    const status = document.getElementById('ds-analytics-status');
+    const syncUi = () => {
+      const optedOut = analytics.isOptedOut();
+      if (toggle) toggle.checked = !optedOut;
+      if (status) {
+        status.textContent = optedOut
+          ? 'Opted out. Zero analytics beacons are sent from this browser.'
+          : 'Enabled (zero cookies, no street addresses or raw IPs). Toggle off to stop all beacons from this browser.';
+      }
+    };
+    syncUi();
+    toggle?.addEventListener('change', () => {
+      analytics.setOptOut(!toggle.checked);
+      syncUi();
+    });
+    analytics.track('page_viewed', { page_kind: 'about' });
+  </script>
 </body>
 </html>

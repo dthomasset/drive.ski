@@ -31,8 +31,8 @@ Requires Node 18+ with zero external npm dependencies. Exposes `get_ski_departur
 
 ## Attribution & Disclaimer
 
-* Traffic & historical counts: Colorado Department of Transportation (CDOT COtrip, Wavetronix radar, OpenTMS incidents, RWIS, OTIS continuous counters).
+* Traffic & historical counts: Colorado Department of Transportation (Wavetronix radar, OpenTMS incidents, RWIS, OTIS continuous counters) and live flow sensors.
 * Forecasts & winter alerts: NOAA / National Weather Service (17 U.S.C. 105 Public Domain).
 * Places & ZIP codes: US Census Bureau 2024 Gazetteer (17 U.S.C. 105 Public Domain).
 * Road baseline distances & durations: OpenStreetMap / OSRM (ODbL Produced Works).
-* Experimental data feed provided AS IS with zero SLA. Always verify live closures and traction laws at [COtrip.org](https://www.cotrip.org/) before departing.
+* Experimental data feed provided AS IS with zero SLA. Always verify live road closures and traction laws before departing.

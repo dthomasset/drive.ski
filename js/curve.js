@@ -146,7 +146,7 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
       ? `<g opacity="0.52">` +
         `<line x1="${padX}" y1="${ffY.toFixed(1)}" x2="${W - padX}" y2="${ffY.toFixed(1)}" ` +
         `stroke="#9ca3af" stroke-width="1" stroke-dasharray="2 3.5"/>` +
-        `<text x="${W - padX}" y="${(ffY - 4).toFixed(1)}" text-anchor="end" fill="#6b7280" ` +
+        `<text x="${padX}" y="${Math.min(yBase - 2, ffY + 11).toFixed(1)}" text-anchor="start" fill="#6b7280" ` +
         `font-size="9" font-weight="500">Free flow ${esc(formatRefHuman(freeFlowS))}</text>` +
         `</g>`
       : '';

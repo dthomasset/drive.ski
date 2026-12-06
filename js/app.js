@@ -27,6 +27,16 @@ import {
 import { attachCurveScrub, renderWaveCurve } from './curve.js';
 import { looksLikeStreetQuery, searchLocalPlaces } from './places_search.js';
 import { renderWhySheetContent } from './why_sheet.js';
+import { renderReceiptsSheetContent } from './sheets/receipts.js';
+import {
+  analytics,
+  bindAppLinkAndErrorTracking,
+  buildTripEventProps,
+  isOriginOutsideGrid,
+  sanitizeErrorSource,
+  toCoarseOriginZone,
+  trackDebouncedSearchMiss,
+} from './analytics.js';
 
 const STORAGE_KEY = 'drive_ski_state_v2';
 const PHOTON_URL = 'https://photon.komoot.io/api/';
@@ -44,10 +54,64 @@ const state = {
   date: null,
   explicitDate: false,
   selectedHour: null,
+  receiptsRange: 'today',
+  receiptsPickerOpen: false,
   deferredPrompt: null,
   vm: null,
   curvePoints: [],
+  pendingTripTrigger: 'initial',
+  lastTripEventKey: '',
+  scrubTimer: null,
+  searchMissTimer: { id: null },
+  lastSearchMissKey: { value: '' },
 };
+
+function buildTripProps(vm, activePt = null) {
+  if (!vm) return {};
+  const pt = activePt || (vm.bestHour !== null ? vm.hourly.find((h) => h.hour === vm.bestHour) : vm.hourly[0]) || null;
+  return buildTripEventProps({
+    vm,
+    activePt: pt,
+    feeders: state.feeders,
+    resortFeed: state.resortCache.get(state.resort),
+    fallbackResort: state.resort,
+    fallbackDir: state.dir,
+    fallbackGeohash: state.geohash,
+    detourActive: Boolean(pt && resolveDetourNotice(vm, pt)),
+    hasAlert: Boolean(resolveHourAlert(vm, pt).headline),
+  });
+}
+
+function trackOriginChoice(method) {
+  analytics.track('origin_selected', {
+    method,
+    origin_zone: toCoarseOriginZone(state.geohash),
+    origin_hub_id: state.vm?.origin?.hubId || null,
+    origin_snapped: Boolean(state.vm?.origin?.snapped),
+    origin_outside_grid: isOriginOutsideGrid(state.vm?.origin, state.feeders),
+  });
+}
+
+function trackClientError(errorKind, err, sourceFile = 'js/app.js', line = null) {
+  analytics.track('client_error', {
+    error_kind: errorKind,
+    error_name: err?.name || 'Error',
+    source_file: sanitizeErrorSource(sourceFile),
+    line,
+    resort: state.resort,
+  });
+}
+
+function trackTripView(vm, activePt) {
+  const trigger = state.pendingTripTrigger;
+  if (!trigger || !vm) return;
+  state.pendingTripTrigger = null;
+  const props = buildTripProps(vm, activePt);
+  const key = `${props.resort}|${props.dir}|${props.target_date}|${props.origin_zone}|${trigger}`;
+  if (key === state.lastTripEventKey && trigger !== 'initial') return;
+  state.lastTripEventKey = key;
+  analytics.track('trip_viewed', { ...props, trigger });
+}
 
 function esc(str) {
   return String(str ?? '')
@@ -274,14 +338,29 @@ function renderConfidence(vm, activePt) {
   const txt = document.getElementById('ds-conf-text');
   const alertEl = document.getElementById('ds-alert-text');
 
-  const viewingObserved = Boolean(activePt?.past && (Number.isFinite(activePt.actualS) || activePt.actualClosed));
-  if (viewingObserved) {
-    const hasCov = Number.isFinite(activePt.actualCovPct);
-    const covPct = hasCov ? Math.round(activePt.actualCovPct) : 100;
-    bar.value = covPct;
+  const isPassedAll = Boolean(!activePt && vm.pastWindow);
+  const isPastHour = Boolean(activePt?.past);
+
+  if (isPassedAll || isPastHour) {
+    const isInflight = activePt?.actualState === 'inflight';
+    const hasObserved = isPassedAll
+      ? Boolean(vm.hasObservedActuals)
+      : Boolean(Number.isFinite(activePt?.actualS) || activePt?.actualClosed);
+
     bar.classList.remove('ds-hairline--mid', 'ds-hairline--low');
-    if (hasCov && covPct < 80) bar.classList.add('ds-hairline--mid');
-    txt.textContent = hasCov ? `CDOT radar · ${covPct}% measured` : 'CDOT radar';
+    if (isInflight) {
+      const hasCov = Number.isFinite(activePt.actualCovPct);
+      const covPct = hasCov ? Math.round(activePt.actualCovPct) : 0;
+      bar.value = covPct;
+      if (hasCov && covPct < 80) bar.classList.add('ds-hairline--mid');
+      txt.textContent = 'Observed · en route';
+    } else if (hasObserved) {
+      bar.value = 100;
+      txt.textContent = '100% · Observed';
+    } else {
+      bar.value = 0;
+      txt.textContent = 'Window passed';
+    }
   } else {
     const confPct = Math.round(activePt?.confidence ?? vm.confidencePct);
     const confTier = confPct >= 70 ? 'high' : confPct >= 45 ? 'mid' : 'low';
@@ -291,13 +370,7 @@ function renderConfidence(vm, activePt) {
     if (confTier === 'mid') bar.classList.add('ds-hairline--mid');
     if (confTier === 'low') bar.classList.add('ds-hairline--low');
 
-    const sourceTag =
-      vm.resort.trafficModel === 'live_virtual_detectors_only'
-        ? 'Live flow + NWS'
-        : vm.resort.dataQuality === 'low_unmeasured'
-          ? 'Baseline + NWS'
-          : 'CDOT + NWS';
-    txt.textContent = `${confPct}% · ${sourceTag}`;
+    txt.textContent = `${confPct}% confidence`;
   }
 
   const hourAlert = resolveHourAlert(vm, activePt);
@@ -318,6 +391,12 @@ function renderWhySheet(vm, activePt) {
     vm,
     activePt,
     onJumpHour: (hr) => {
+      const fromHour = state.selectedHour !== null ? state.selectedHour : (state.vm?.bestHour ?? null);
+      analytics.track('why_hour_jumped', {
+        ...buildTripProps(state.vm, activePt),
+        from_hour: fromHour,
+        to_hour: hr,
+      });
       hidePopover('ds-why-pop');
       selectHour(hr);
     },
@@ -335,9 +414,11 @@ function renderPickers(vm) {
       btn.addEventListener('click', () => {
         state.geohash = btn.dataset.geohash;
         state.selectedHour = null;
+        state.pendingTripTrigger = 'origin_pick';
         persistState();
         hidePopover('ds-origin-pop');
         renderAll();
+        trackOriginChoice('hub_pill');
       });
     });
   }
@@ -352,8 +433,22 @@ function renderPickers(vm) {
       .join('');
     resortGrid.querySelectorAll('.ds-choice').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        state.resort = btn.dataset.slug;
+        const nextSlug = btn.dataset.slug;
+        const prevSlug = state.resort;
+        const prevVm = state.vm;
+        state.resort = nextSlug;
         state.selectedHour = null;
+        state.pendingTripTrigger = 'resort_pick';
+        if (nextSlug && nextSlug !== prevSlug && prevVm) {
+          const prevPt = prevVm.bestHour !== null ? prevVm.hourly.find((h) => h.hour === prevVm.bestHour) : prevVm.hourly[0];
+          analytics.track('resort_switched', {
+            ...buildTripProps(prevVm, prevPt),
+            from_resort: prevSlug,
+            to_resort: nextSlug,
+            from_verdict: prevVm.verdict || null,
+            from_detour_active: Boolean(prevPt && resolveDetourNotice(prevVm, prevPt)),
+          });
+        }
         persistState();
         hidePopover('ds-resort-pop');
         await loadAndRender();
@@ -374,6 +469,7 @@ function renderPickers(vm) {
         state.date = btn.dataset.date;
         state.explicitDate = true;
         state.selectedHour = null;
+        state.pendingTripTrigger = 'date_pick';
         hidePopover('ds-date-pop');
         renderAll();
       });
@@ -381,134 +477,31 @@ function renderPickers(vm) {
   }
 }
 
-function formatSignedMin(val) {
-  if (!Number.isFinite(val)) return '--';
-  const sign = val > 0 ? '+' : '';
-  return `${sign}${val.toFixed(1)}m`;
-}
-
-function renderPostmortemRow(title, meta, pm) {
-  const cause = pm?.cause_label || 'Postmortem';
-  const code = pm?.cause_code || '';
-  const pillCls = code === 'ON_TARGET' ? 'ds-pm-tag ds-pm-tag--ok' : (code === 'FALSE_CLOSURE_DETOUR' || code === 'MISSED_CLOSURE_OR_CRASH' ? 'ds-pm-tag ds-pm-tag--alert' : 'ds-pm-tag');
-  const expl = pm?.explanation ? `<span class="ds-pm-expl">${esc(pm.explanation)}</span>` : '';
-  return (
-    `<div class="ds-receipt-row">` +
-      `<div class="ds-pm-head"><strong>${esc(title)}</strong><span class="${pillCls}">${esc(cause)}</span></div>` +
-      `<span class="ds-pm-meta">${esc(meta)}</span>` +
-      expl +
-    `</div>`
-  );
-}
-
 async function renderReceiptsSheet() {
   const body = document.getElementById('ds-receipts-body');
   if (!body) return;
   const receipts = await ensureReceiptsFeed();
   if (!receipts) {
-    body.textContent = 'Receipts feed unavailable right now.';
+    body.textContent = 'Accuracy data unavailable right now.';
     return;
   }
-  const sum = receipts.summary || {};
-  const diag = receipts.postmortem_diagnostics || {};
-  const selfImp = receipts.self_improvement || null;
-  const hourly = receipts.hourly_postmortems || [];
-  const graded = receipts.graded_receipts || [];
-  const pending = receipts.pending_calls || [];
-  const bench = receipts.baseline_benchmark || null;
-
-  const scopeBadge = diag.scope === 'pre_fix_archive' ? ' (pre-fix archive)' : (sum.model_rev ? ` (build ${sum.model_rev})` : '');
-  const head =
-    `<div class="ds-kv"><span>Mean abs error${esc(scopeBadge)}</span><strong>${Number.isFinite(sum.mae_min) ? esc(`+/- ${sum.mae_min.toFixed(1)} min`) : 'pending'}</strong></div>` +
-    (Number.isFinite(sum.mean_bias_min)
-      ? `<div class="ds-kv"><span>Signed bias</span><strong>${esc(`${formatSignedMin(sum.mean_bias_min)} (${sum.mean_bias_min < 0 ? 'ran high' : (sum.mean_bias_min > 0 ? 'ran low' : 'balanced')})`)}</strong></div>`
-      : '') +
-    (Number.isFinite(sum.within_15m_pct)
-      ? `<div class="ds-kv"><span>Within 15 min</span><strong>${esc(`${sum.within_15m_pct}%`)}</strong></div>`
-      : '') +
-    `<div class="ds-kv"><span>Postmortems logged</span><strong>${esc(`${sum.current_build_count ?? 0} current · ${sum.archive_count ?? 0} archive`)}</strong></div>` +
-    (sum.false_closure_count > 0
-      ? `<div class="ds-kv"><span>False closure alerts</span><strong>${esc(`${sum.false_closure_count}${diag.scope === 'pre_fix_archive' ? ' (pre-fix)' : ''}`)}</strong></div>`
-      : '');
-
-  let selfImpHtml = '';
-  if (selfImp) {
-    const l1 = selfImp.loop1_calibration || {};
-    const l2 = selfImp.loop2_triage || {};
-    const gainTxt = Number.isFinite(l1.last_replay_mae_delta_min) ? ` · replay ${formatSignedMin(l1.last_replay_mae_delta_min)}` : '';
-    const l1Meta = `rev ${l1.cal_rev || 'base'} · overlap ${(l1.weather_otis_overlap_factor ?? 1).toFixed(2)}x · wx ${(l1.weather_delay_scale ?? 1).toFixed(2)}x · peak ${(l1.bpr_peak_scale ?? 1).toFixed(2)}x${gainTxt}`;
-    const l2Meta = `${l2.open_structural_issues ?? 0} open · ${l2.candidate_fixes_pending_review ?? 0} candidate fix · ${l2.auto_resolved_issues ?? 0} resolved`;
-    selfImpHtml =
-      `<div class="ds-section-label">Self-Improvement Loops</div>` +
-      `<div class="ds-receipt-row"><strong>Loop 1 · Bounded Bayesian Calibration</strong><span class="ds-pm-meta">${esc(l1Meta)}</span></div>` +
-      `<div class="ds-receipt-row"><strong>Loop 2 · Structural Triage</strong><span class="ds-pm-meta">${esc(l2Meta)}</span></div>`;
-  }
-
-  const tuning = (diag.tuning_recommendations || []).slice(0, 3);
-  const tuningHtml = tuning.length > 0
-    ? `<div class="ds-section-label">Tuning Signals</div>` +
-      `<div class="ds-note-box">${tuning.map((t) => `<div>• ${esc(t)}</div>`).join('')}</div>`
-    : '';
-
-  // Prioritize the currently selected resort so graph spikes are explained first.
-  const sortedHourly = [...hourly].sort((a, b) => {
-    const aMatch = a.slug === state.resort ? 0 : 1;
-    const bMatch = b.slug === state.resort ? 0 : 1;
-    return aMatch - bMatch;
+  renderReceiptsSheetContent({
+    rangeBtn: document.getElementById('ds-receipts-range'),
+    subEl: document.getElementById('ds-receipts-sub'),
+    bodyEl: body,
+    receipts,
+    rangeKey: state.receiptsRange,
+    showPicker: state.receiptsPickerOpen,
+    onTogglePicker: () => {
+      state.receiptsPickerOpen = !state.receiptsPickerOpen;
+      renderReceiptsSheet();
+    },
+    onSelectRange: (nextRange) => {
+      state.receiptsRange = nextRange;
+      state.receiptsPickerOpen = false;
+      renderReceiptsSheet();
+    },
   });
-  const hourlyHtml = sortedHourly.length > 0
-    ? `<div class="ds-section-label">Hourly Curve Postmortems</div>` +
-      sortedHourly.slice(0, 8).map((item) => {
-        const title = `${item.label || item.slug} · ${item.hour_label || `${item.hour}:00`}`;
-        const errPart = Number.isFinite(item.error_min) ? ` (${formatSignedMin(item.error_min)})` : '';
-        const mphPart = Number.isFinite(item.actual_mean_mph) ? ` · ${Math.round(item.actual_mean_mph)} mph` : '';
-        const meta = `${item.target_date} · pred ${item.predicted_human || '--'} vs actual ${item.actual_human || '--'}${errPart}${mphPart}`;
-        return renderPostmortemRow(title, meta, item.postmortem);
-      }).join('')
-    : '';
-
-  const gradedHtml = graded.length > 0
-    ? `<div class="ds-section-label">Graded Best-Window Calls</div>` +
-      graded.slice(0, 8).map((item) => {
-        const title = `${item.label || item.slug} (${item.freeze_tag || 'frozen'})`;
-        const predH = item.predicted_trunk_human || item.predicted_duration_human || '--';
-        const actH = item.actual_trunk_human || '--';
-        const errPart = Number.isFinite(item.error_min) ? ` (${formatSignedMin(item.error_min)})` : '';
-        const mphPart = Number.isFinite(item.actual_mean_mph) ? ` · ${Math.round(item.actual_mean_mph)} mph` : '';
-        const meta = `${item.target_date} ${item.best_window || ''} · pred ${predH} vs actual ${actH}${errPart}${mphPart}`;
-        return renderPostmortemRow(title, meta, item.postmortem);
-      }).join('')
-    : (pending.length > 0
-      ? `<div class="ds-section-label">Pending Frozen Calls</div>` +
-        pending.slice(0, 6).map((item) => {
-          const title = `${item.label || item.slug} (${item.freeze_tag || 'frozen'})`;
-          const meta = `${item.target_date} · call ${item.best_window || '--'} · pred ${item.predicted_trunk_human || '--'} (${item.verdict || 'pending'})`;
-          return `<div class="ds-receipt-row"><strong>${esc(title)}</strong><span class="ds-pm-meta">${esc(meta)}</span></div>`;
-        }).join('')
-      : '');
-
-  const matchups = bench?.radar_matchups || [];
-  const benchHtml = matchups.length > 0
-    ? `<div class="ds-section-label">Baseline Benchmark (CDOT Radar)</div>` +
-      matchups.map((m) => {
-        const name = m.label || 'CDOT OTIS Seasonal';
-        const detail = `Drive.Ski ${m.drive_ski_error} vs ${name} ${m.baseline_error} (delta ${m.delta}, n=${m.common_observations})`;
-        return `<div class="ds-receipt-row"><strong>vs ${esc(name)}</strong><span class="ds-pm-meta">${esc(detail)}</span></div>`;
-      }).join('') +
-      (bench.drive_ski_refinement_gain && bench.drive_ski_refinement_gain !== 'n/a'
-        ? `<p class="ds-hint">Horizon refinement (6-24h to 1-6h): ${esc(bench.drive_ski_refinement_gain)} tighter as departure nears.</p>`
-        : '')
-    : '';
-
-  body.innerHTML =
-    `<div>${head}</div>` +
-    `<p class="ds-hint">Every frozen forecast and settled hour is graded against CDOT Wavetronix radar with automatic root-cause postmortems.</p>` +
-    tuningHtml +
-    selfImpHtml +
-    hourlyHtml +
-    gradedHtml +
-    benchHtml +
-    `<div class="ds-links-row"><a href="api/v1/receipts.json" target="_blank" rel="noopener">Full receipts.json</a></div>`;
 }
 
 function selectHour(hr) {
@@ -517,6 +510,21 @@ function selectHour(hr) {
   if (next !== state.selectedHour) {
     state.selectedHour = next;
     renderAll();
+    clearTimeout(state.scrubTimer);
+    state.scrubTimer = setTimeout(() => {
+      if (!state.vm) return;
+      const scrubbedPt = state.vm.hourly.find((h) => h.hour === hr);
+      if (!scrubbedPt) return;
+      const baseProps = buildTripProps(state.vm, scrubbedPt);
+      analytics.track('curve_scrubbed', {
+        ...baseProps,
+        scrub_hour: hr,
+        hour_offset: Number.isFinite(state.vm.bestHour) ? hr - state.vm.bestHour : null,
+        scrub_duration_s: Number.isFinite(scrubbedPt.durationS) ? Math.round(scrubbedPt.durationS) : null,
+        is_past_observed: Boolean(scrubbedPt.past && (Number.isFinite(scrubbedPt.actualS) || scrubbedPt.actualClosed)),
+        scrub_confidence_pct: Number.isFinite(scrubbedPt.confidence) ? Math.round(scrubbedPt.confidence) : null,
+      });
+    }, 400);
   }
 }
 
@@ -558,13 +566,15 @@ function renderAll() {
   renderWhySheet(vm, activePt);
   syncBrowserUrl(vm);
   document.title = `${vm.origin.displayLabel} -> ${vm.resort.short} | drive.ski`;
+  trackTripView(vm, activePt);
 }
 
 async function loadAndRender() {
   try {
     await getResortFeed(state.resort);
     renderAll();
-  } catch {
+  } catch (err) {
+    trackClientError('resort_load', err);
     const statEl = document.getElementById('ds-stat');
     if (statEl) statEl.textContent = 'Unable to load corridor feed.';
   }
@@ -576,15 +586,17 @@ function wireOriginSearch() {
   const gpsBtn = document.getElementById('ds-gps-btn');
   if (!input || !suggest) return;
 
-  const selectZone = (gh) => {
+  const selectZone = (gh, method = 'local_place') => {
     state.geohash = gh;
     state.selectedHour = null;
+    state.pendingTripTrigger = 'origin_pick';
     input.value = '';
     suggest.hidden = true;
     suggest.innerHTML = '';
     persistState();
     hidePopover('ds-origin-pop');
     renderAll();
+    trackOriginChoice(method);
     showToast(`Anonymous zone ${state.geohash}`);
   };
 
@@ -615,10 +627,11 @@ function wireOriginSearch() {
       suggest.querySelectorAll('.ds-suggest__item').forEach((btn) => {
         btn.addEventListener('click', () => {
           const [lon, lat] = feats[Number(btn.dataset.idx)].geometry.coordinates;
-          selectZone(encodeGeohash(lat, lon, 6));
+          selectZone(encodeGeohash(lat, lon, 6), 'street_optin');
         });
       });
-    } catch {
+    } catch (err) {
+      trackClientError('photon_lookup', err);
       suggest.innerHTML = '<div class="ds-suggest__item"><span>Street lookup unavailable; pick a city or ZIP</span></div>';
     }
   };
@@ -636,11 +649,18 @@ function wireOriginSearch() {
       const gh = encodeGeohash(direct.lat, direct.lon, 6);
       suggest.innerHTML = `<button type="button" class="ds-suggest__item" role="option"><span>Use coordinates</span><span class="ds-suggest__sub">${gh}</span></button>`;
       suggest.hidden = false;
-      suggest.querySelector('button').addEventListener('click', () => selectZone(gh));
+      suggest.querySelector('button').addEventListener('click', () => selectZone(gh, 'coords'));
       return;
     }
 
     const matches = searchLocalPlaces(state.places, q, 6);
+    if (matches.length === 0 && q.length >= 3) {
+      trackDebouncedSearchMiss(analytics, state.searchMissTimer, state.lastSearchMissKey, {
+        query: q, hasStreetOptIn: looksLikeStreetQuery(q) || q.length >= 4, resort: state.resort,
+      });
+    } else {
+      clearTimeout(state.searchMissTimer.id);
+    }
     const itemsHtml = matches
       .map(
         (m, idx) =>
@@ -662,7 +682,7 @@ function wireOriginSearch() {
     suggest.innerHTML = itemsHtml + optInHtml;
     suggest.hidden = false;
     suggest.querySelectorAll('[data-local]').forEach((btn) => {
-      btn.addEventListener('click', () => selectZone(matches[Number(btn.dataset.local)].geohash));
+      btn.addEventListener('click', () => selectZone(matches[Number(btn.dataset.local)].geohash, 'local_place'));
     });
     suggest.querySelector('[data-street]')?.addEventListener('click', () => runOptInStreetLookup(q));
   });
@@ -670,8 +690,11 @@ function wireOriginSearch() {
   gpsBtn?.addEventListener('click', () => {
     if (!navigator.geolocation) return showToast('Location unavailable');
     navigator.geolocation.getCurrentPosition(
-      (pos) => selectZone(encodeGeohash(pos.coords.latitude, pos.coords.longitude, 6)),
-      () => showToast('Location permission denied'),
+      (pos) => selectZone(encodeGeohash(pos.coords.latitude, pos.coords.longitude, 6), 'gps'),
+      () => {
+        trackClientError('gps_denied', { name: 'GeolocationError' });
+        showToast('Location permission denied');
+      },
       { enableHighAccuracy: false, timeout: 7000 },
     );
   });
@@ -681,6 +704,7 @@ function wireControls() {
   document.getElementById('ds-flip-dir')?.addEventListener('click', () => {
     state.dir = state.dir === 'wb' ? 'eb' : 'wb';
     state.selectedHour = null;
+    state.pendingTripTrigger = 'dir_flip';
     persistState();
     renderAll();
   });
@@ -691,6 +715,7 @@ function wireControls() {
       if (tmrw) {
         state.date = tmrw.date;
         state.explicitDate = true;
+        state.pendingTripTrigger = 'reset_tomorrow';
       }
     }
     state.selectedHour = null;
@@ -710,6 +735,7 @@ function wireControls() {
 
   document.getElementById('ds-copy-btn')?.addEventListener('click', async () => {
     const url = getShareUrl();
+    analytics.track('link_shared', { ...buildTripProps(state.vm), share_method: 'copy_link' });
     try {
       await navigator.clipboard.writeText(url);
       showToast('Copied anonymous link');
@@ -727,9 +753,11 @@ function wireControls() {
     if (navigator.share) {
       try {
         await navigator.share({ title: 'drive.ski', text, url });
+        analytics.track('link_shared', { ...buildTripProps(state.vm), share_method: 'native_share' });
         return;
       } catch { /* cancelled */ }
     }
+    analytics.track('link_shared', { ...buildTripProps(state.vm), share_method: 'clipboard_share' });
     try {
       await navigator.clipboard.writeText(url);
       showToast('Copied share link');
@@ -738,9 +766,26 @@ function wireControls() {
     }
   });
 
-  document.getElementById('ds-receipts-pop')?.addEventListener('beforetoggle', (e) => {
-    if (e.newState === 'open') renderReceiptsSheet();
+  document.getElementById('ds-why-pop')?.addEventListener('beforetoggle', (e) => {
+    if (e.newState === 'open' && state.vm) {
+      const activeHour = state.selectedHour !== null ? state.selectedHour : state.vm.bestHour;
+      const activePt = activeHour !== null ? state.vm.hourly.find((h) => h.hour === activeHour) : null;
+      analytics.track('why_opened', buildTripProps(state.vm, activePt));
+    }
   });
+
+  document.getElementById('ds-receipts-pop')?.addEventListener('beforetoggle', (e) => {
+    if (e.newState === 'open') {
+      analytics.track('receipts_opened', {
+        resort: state.resort,
+        dir: state.dir,
+        target_date: state.vm?.date?.date || null,
+      });
+      renderReceiptsSheet();
+    }
+  });
+
+  bindAppLinkAndErrorTracking(analytics, () => buildTripProps(state.vm));
 
   const installBtn = document.getElementById('ds-install-btn');
   window.addEventListener('beforeinstallprompt', (e) => {
@@ -751,7 +796,8 @@ function wireControls() {
   installBtn?.addEventListener('click', async () => {
     if (!state.deferredPrompt) return;
     state.deferredPrompt.prompt();
-    await state.deferredPrompt.userChoice;
+    const choice = await state.deferredPrompt.userChoice;
+    analytics.track('pwa_installed', { outcome: choice?.outcome || 'unknown' });
     state.deferredPrompt = null;
     installBtn.hidden = true;
   });
@@ -775,6 +821,10 @@ async function init() {
     state.explicitDate = true;
   }
 
+  const hadUrlRoute = Boolean(parsed.resort || parsed.geohash || parsed.dir || parsed.date);
+  const hadSavedState = Boolean(saved.resort || saved.geohash || saved.dir);
+  analytics.trackSessionStart({ hadUrlRoute, hadSavedState });
+
   wireControls();
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -790,8 +840,10 @@ async function init() {
     state.index = indexData;
     state.feeders = feedersData;
     state.places = placesData;
+    state.pendingTripTrigger = 'initial';
     renderAll();
-  } catch {
+  } catch (err) {
+    trackClientError('feed_load', err);
     const statEl = document.getElementById('ds-stat');
     if (statEl) statEl.textContent = 'Unable to load live feed.';
   }

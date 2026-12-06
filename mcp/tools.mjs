@@ -66,7 +66,6 @@ export async function executeTool(name, args = {}, { baseUrl = 'https://drive.sk
       resorts: idx.resorts,
       hubs: idx.hubs,
       corridor_status_summary: idx.corridor_status_summary,
-      cotrip_url: 'https://www.cotrip.org/',
     };
   }
 
@@ -80,7 +79,6 @@ export async function executeTool(name, args = {}, { baseUrl = 'https://drive.sk
       local_time: corridor.local_time,
       corridors,
       active_alerts: corridor.active_alerts,
-      cotrip_url: 'https://www.cotrip.org/',
     };
   }
 
@@ -151,7 +149,6 @@ export async function executeTool(name, args = {}, { baseUrl = 'https://drive.sk
         past: h.past,
       })),
       short_url: `https://drive.ski/${shortPath}`,
-      cotrip_url: 'https://www.cotrip.org/',
     };
   }
 

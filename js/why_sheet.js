@@ -803,7 +803,6 @@ export function renderWhySheetContent({ titleEl, subEl, bodyEl, vm, activePt, on
     `<a href="api/v1/feeders.json" target="_blank" rel="noopener">feeders.json</a>` +
     `<a href="llms.txt" target="_blank" rel="noopener">llms.txt</a>` +
     `</div>` +
-    `<a class="ds-cotrip-link" href="https://www.cotrip.org/" target="_blank" rel="noopener">COtrip.org ↗</a>` +
     `</div>`,
   );
 

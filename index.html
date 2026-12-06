@@ -61,7 +61,7 @@
         <section class="ds-conf-section" aria-label="Forecast confidence">
           <progress class="ds-hairline" id="ds-conf-bar" value="0" max="100" aria-label="Forecast confidence"></progress>
           <div class="ds-meta-row">
-            <span id="ds-conf-text">CDOT + NWS</span>
+            <span id="ds-conf-text">Loading...</span>
             <span id="ds-alert-text"></span>
           </div>
         </section>
@@ -80,8 +80,6 @@
         <a href="about.html">About</a>
         <span aria-hidden="true">·</span>
         <a href="agents.html">Agents</a>
-        <span aria-hidden="true">·</span>
-        <a href="https://www.cotrip.org/" target="_blank" rel="noopener">COtrip.org</a>
       </div>
     </footer>
   </div>
@@ -140,10 +138,17 @@
   <!-- Accuracy Receipts Sheet -->
   <div id="ds-receipts-pop" class="ds-sheet" popover>
     <div class="ds-sheet__head">
-      <h2>Accuracy Receipts</h2>
+      <div>
+        <div class="ds-rc-title-line">
+          <h2>How We Did</h2>
+          <span class="ds-arrow" aria-hidden="true">·</span>
+          <button type="button" class="ds-tap ds-rc-tap" id="ds-receipts-range" aria-expanded="false">Today</button>
+        </div>
+        <div class="ds-sheet__sub" id="ds-receipts-sub">Locked calls vs. actual highway times</div>
+      </div>
       <button type="button" class="ds-sheet__close" popovertarget="ds-receipts-pop" popovertargetaction="hide">Done</button>
     </div>
-    <div class="ds-sheet__body" id="ds-receipts-body">Loading receipts...</div>
+    <div class="ds-sheet__body ds-why-body" id="ds-receipts-body">Loading...</div>
   </div>
 
   <div id="ds-toast" class="ds-toast" role="status" aria-live="polite" hidden></div>
