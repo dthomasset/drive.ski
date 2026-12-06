@@ -122,6 +122,7 @@
       <section class="ds-doc-sec">
         <h2>Standard machine-discovery contracts</h2>
         <ul class="ds-doc-list">
+          <li><a href="mcp" class="ds-link">/mcp</a>: Live remote Streamable HTTP MCP server (<span class="ds-code">https://drive.ski/mcp</span>) with zero auth or local install.</li>
           <li><a href="SKILL.md" class="ds-link">/SKILL.md</a>: Drop-in Agent Skill file for Claude Code, Cursor, Codex, OpenClaw, and Antigravity.</li>
           <li><a href="llms.txt" class="ds-link">/llms.txt</a>: Plain-text agent handbook with workflow, schema guide, and honesty guardrails.</li>
           <li><a href="openapi.json" class="ds-link">/openapi.json</a>: OpenAPI 3.1.0 specification ready for tool-use import (ChatGPT Actions, LangChain, Gemini).</li>
@@ -137,13 +138,12 @@
         </p>
         <pre class="ds-pre">curl -fsSL https://drive.ski/SKILL.md -o ~/.agents/skills/drive-ski/SKILL.md</pre>
         <p>
-          Or connect the zero-dependency Node 18+ MCP server (<span class="ds-code">mcp/server.mjs</span> for stdio, or <span class="ds-code">mcp/worker.mjs</span> for Cloudflare Workers Streamable HTTP) exposing four tools: <span class="ds-code">get_ski_departure</span>, <span class="ds-code">get_corridor_status</span>, <span class="ds-code">list_resorts</span>, and <span class="ds-code">get_accuracy_receipts</span>:
+          Or connect directly to our hosted Streamable HTTP MCP endpoint at <span class="ds-code">https://drive.ski/mcp</span> (zero auth, zero local install), or run the zero-dependency Node 18+ stdio server (<span class="ds-code">mcp/server.mjs</span>) exposing four tools: <span class="ds-code">get_ski_departure</span>, <span class="ds-code">get_corridor_status</span>, <span class="ds-code">list_resorts</span>, and <span class="ds-code">get_accuracy_receipts</span>:
         </p>
         <pre class="ds-pre">{
   "mcpServers": {
     "drive-ski": {
-      "command": "node",
-      "args": ["/path/to/drive.ski/mcp/server.mjs"]
+      "url": "https://drive.ski/mcp"
     }
   }
 }</pre>

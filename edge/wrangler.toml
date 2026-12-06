@@ -1,0 +1,40 @@
+name = "drive-ski-edge"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+
+[vars]
+DRIVE_SKI_BASE_URL = "https://drive.ski"
+LOG_PASSTHROUGH = "1"
+
+[[d1_databases]]
+binding = "ANALYTICS_DB"
+database_name = "drive-ski-analytics"
+database_id = "7a751acf-81c0-48d1-a47d-a07aae8c59ed"
+
+[[routes]]
+pattern = "drive.ski/_p"
+zone_name = "drive.ski"
+
+[[routes]]
+pattern = "drive.ski/mcp"
+zone_name = "drive.ski"
+
+[[routes]]
+pattern = "drive.ski/api/*"
+zone_name = "drive.ski"
+
+[[routes]]
+pattern = "drive.ski/llms.txt"
+zone_name = "drive.ski"
+
+[[routes]]
+pattern = "drive.ski/SKILL.md"
+zone_name = "drive.ski"
+
+[[routes]]
+pattern = "drive.ski/openapi.json"
+zone_name = "drive.ski"
+
+[[routes]]
+pattern = "drive.ski/.well-known/*"
+zone_name = "drive.ski"

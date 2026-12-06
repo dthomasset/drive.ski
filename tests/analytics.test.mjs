@@ -30,9 +30,10 @@ function makeMemoryStorage() {
   };
 }
 
-test('zero-cookie invariant: analytics module never touches document.cookie', () => {
+test('zero-cookie and zero-third-party-vendor invariant: analytics module never touches document.cookie or posthog', () => {
   const srcAnalytics = fs.readFileSync(path.join(ROOT, 'js', 'analytics.js'), 'utf8');
   assert.equal(/document\.cookie/.test(srcAnalytics), false);
+  assert.equal(/posthog/i.test(srcAnalytics), false);
 });
 
 test('privacy sanitizer blocks block-level geohashes, URL queries, and street addresses', () => {
@@ -59,16 +60,16 @@ test('privacy sanitizer blocks block-level geohashes, URL queries, and street ad
   assert.equal(sanitizeErrorSource('https://drive.ski/js/app.js?breck/wb/9xj64f'), 'js/app.js');
 });
 
-test('serialized beacon payloads never leak 6-char URL geohash or PostHog auto-URL keys', () => {
+test('serialized beacon payloads post to first-party /_p and never leak 6-char URL geohash or auto-URL keys', () => {
   const shortPath = buildShortPath({ resort: 'breck', dir: 'wb', geohash: '9xj64f' });
   assert.match(shortPath, /9xj64f/);
 
   const sent = [];
   const client = createAnalyticsClient({
-    config: { apiKey: 'phc_test_key', apiHost: 'https://us.i.posthog.com', enabled: true, flushMs: 60000, maxBatchSize: 15 },
+    config: { endpoint: '/_p', enabled: true, flushMs: 60000, maxBatchSize: 15 },
     localStorage: makeMemoryStorage(),
     sessionStorage: makeMemoryStorage(),
-    now: () => Date.parse('2026-12-06T04:00:00Z'), // Fri Dec 5 21:00 MST
+    now: () => Date.parse('2026-12-06T04:00:00Z'), // Sat Dec 5 21:00 MST
     window: {
       innerWidth: 390,
       location: { pathname: '/', search: `?${shortPath.replace(/^\?/, '')}`, hostname: 'drive.ski' },
@@ -94,6 +95,8 @@ test('serialized beacon payloads never leak 6-char URL geohash or PostHog auto-U
   client.flush(true);
 
   assert.equal(sent.length, 1);
+  assert.equal(sent[0].endpoint, '/_p');
+  assert.equal('api_key' in sent[0].payload, false);
   const rawBody = sent[0].body;
   assert.equal(rawBody.includes('9xj64f'), false, '6-char geohash must never appear in serialized payload');
   assert.equal(rawBody.includes('$current_url'), false);
@@ -109,20 +112,20 @@ test('serialized beacon payloads never leak 6-char URL geohash or PostHog auto-U
   assert.equal(/^[0-9b-hjkmnp-z]{5,}$/.test(batch[1].properties.origin_zone), false);
 });
 
-test('empty apiKey, bot user agents, and 1-click opt-out emit zero network calls', () => {
+test('empty endpoint, bot user agents, sendBeacon lifecycle, and opt-out (including broken storage) behave safely', () => {
   const sent = [];
-  const noKey = createAnalyticsClient({
-    config: { apiKey: '', enabled: true },
+  const noEndpoint = createAnalyticsClient({
+    config: { endpoint: '', enabled: true },
     localStorage: makeMemoryStorage(),
     sessionStorage: makeMemoryStorage(),
     transport: (req) => sent.push(req),
   });
-  noKey.track('trip_viewed', { resort: 'breck' });
-  noKey.flush(true);
+  noEndpoint.track('trip_viewed', { resort: 'breck' });
+  noEndpoint.flush(true);
   assert.equal(sent.length, 0);
 
   const bot = createAnalyticsClient({
-    config: { apiKey: 'phc_test_key', enabled: true },
+    config: { endpoint: '/_p', enabled: true },
     localStorage: makeMemoryStorage(),
     sessionStorage: makeMemoryStorage(),
     navigator: { userAgent: 'Mozilla/5.0 (compatible; Googlebot/2.1)', webdriver: false },
@@ -136,7 +139,7 @@ test('empty apiKey, bot user agents, and 1-click opt-out emit zero network calls
 
   const ls = makeMemoryStorage();
   const optedOut = createAnalyticsClient({
-    config: { apiKey: 'phc_test_key', enabled: true, flushMs: 60000 },
+    config: { endpoint: '/_p', enabled: true, flushMs: 60000 },
     localStorage: ls,
     sessionStorage: makeMemoryStorage(),
     transport: (req) => sent.push(req),
@@ -150,15 +153,60 @@ test('empty apiKey, bot user agents, and 1-click opt-out emit zero network calls
   optedOut.flush(true);
   assert.equal(sent.length, 0);
   assert.deepEqual(JSON.parse(ls.getItem(ANALYTICS_STORAGE_KEY)), { optOut: true });
+
+  // Throwing localStorage still respects in-memory opt-out
+  const throwingStorage = {
+    getItem: () => { throw new Error('blocked'); },
+    setItem: () => { throw new Error('blocked'); },
+  };
+  const memClient = createAnalyticsClient({
+    config: { endpoint: '/_p', enabled: true, flushMs: 60000 },
+    localStorage: throwingStorage,
+    sessionStorage: throwingStorage,
+    transport: (req) => sent.push(req),
+  });
+  memClient.setOptOut(true);
+  assert.equal(memClient.isOptedOut(), true);
+  memClient.track('trip_viewed', { resort: 'breck' });
+  memClient.flush(true);
+  assert.equal(sent.length, 0);
+
+  // pagehide triggers sendBeacon flush
+  const listeners = {};
+  const beacons = [];
+  const beaconClient = createAnalyticsClient({
+    config: { endpoint: '/_p', enabled: true, flushMs: 60000 },
+    localStorage: makeMemoryStorage(),
+    sessionStorage: makeMemoryStorage(),
+    window: {
+      innerWidth: 390,
+      location: { pathname: '/', search: '', hostname: 'drive.ski' },
+      addEventListener: (ev, fn) => { listeners[ev] = fn; },
+    },
+    document: { referrer: '', addEventListener: () => {} },
+    navigator: {
+      userAgent: 'Mozilla/5.0',
+      webdriver: false,
+      sendBeacon: (url, blob) => {
+        beacons.push({ url, type: blob.type, size: blob.size });
+        return true;
+      },
+    },
+  });
+  beaconClient.track('trip_viewed', { resort: 'breck' });
+  listeners.pagehide();
+  assert.equal(beacons.length, 1);
+  assert.equal(beacons[0].url, '/_p');
+  assert.equal(beacons[0].type, 'text/plain');
 });
 
 test('returning visitor counts increment across sessions and compute lead-time buckets accurately', () => {
   const ls = makeMemoryStorage();
   const sent = [];
-  let fakeNow = Date.parse('2026-12-06T04:00:00Z'); // Fri Dec 5 21:00 MST
+  let fakeNow = Date.parse('2026-12-06T04:00:00Z'); // Sat Dec 5 21:00 MST
 
   const client = createAnalyticsClient({
-    config: { apiKey: 'phc_test_key', enabled: true, flushMs: 60000 },
+    config: { endpoint: '/_p', enabled: true, flushMs: 60000 },
     localStorage: ls,
     sessionStorage: makeMemoryStorage(),
     now: () => fakeNow,
@@ -207,6 +255,8 @@ test('service worker serves analytics.js network-first with offline cache fallba
   assert.match(aboutSrc, /id="ds-analytics-toggle"/);
   assert.match(aboutSrc, /type="checkbox" switch/);
   assert.equal(/Zero tracking/i.test(aboutSrc), false);
+  assert.equal(/PostHog/i.test(aboutSrc), false);
+  assert.match(aboutSrc, /drive\.ski\/_p/);
   assert.equal(/Zero keystrokes are sent to any external server while typing/i.test(aboutSrc), false);
   assert.match(aboutSrc, /referrer domain/i);
   assert.match(aboutSrc, /search misses/i);

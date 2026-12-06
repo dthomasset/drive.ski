@@ -29,7 +29,8 @@
    - Human + Developer Agent Guide: `https://drive.ski/agents.html`
    - OpenAPI 3.1: `https://drive.ski/openapi.json`
    - A2A Agent Card: `https://drive.ski/.well-known/agent-card.json`
-   - Zero-dependency Stdio & Streamable HTTP MCP Server: `mcp/server.mjs` and `mcp/worker.mjs` in the `drive.ski` repository (`get_ski_departure`, `get_corridor_status`, `list_resorts`, `get_accuracy_receipts`).
+   - Hosted Streamable HTTP MCP Endpoint (zero auth): `https://drive.ski/mcp` (`get_ski_departure`, `get_corridor_status`, `list_resorts`, `get_accuracy_receipts`).
+   - Zero-dependency local Stdio MCP Server: `mcp/server.mjs` in the `drive.ski` repository.
 
 ## How to Interpret Resort JSON (`schema_version: "2.0"`)
 

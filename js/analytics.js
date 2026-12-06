@@ -1,24 +1,23 @@
 /**
  * drive.ski - Zero-Cookie, Zero-PII First-Party Product Analytics Client
  *
- * Posts sanitized, PII-stripped event batches directly to PostHog
- * (`/batch/`) with zero external SDK loaded, zero cookies, zero raw street
- * addresses, zero GPS coordinates, and zero block-level (5-6 char) geohashes.
+ * Posts sanitized, PII-stripped event batches to our own first-party edge
+ * endpoint (`/_p`) with zero third-party analytics SDKs or vendors, zero
+ * cookies, zero raw street addresses, zero GPS coordinates, and zero
+ * block-level (5-6 char) geohashes.
  */
 
 import { looksLikeStreetQuery } from './places_search.js';
 
 /**
  * Runtime analytics config. Served network-first with cache fallback via sw.js
- * so changing `apiKey` (your public PostHog write token `phc_...`) takes effect
- * online while the PWA still boots cleanly offline. While `apiKey` is empty,
- * analytics runs silently with zero network calls.
+ * so toggles take effect online while the PWA still boots cleanly offline.
+ * While `endpoint` is empty, analytics runs silently with zero network calls.
  */
 export const ANALYTICS_CONFIG = Object.freeze({
   enabled: true,
-  apiKey: 'phc_s2xYLX9JVqfDPNA2yTtysbxP3Pd7ayJigz5PnJkWjJr3',
-  apiHost: 'https://us.i.posthog.com',
-  appVersion: '2.1',
+  endpoint: '/_p',
+  appVersion: '2.2',
   flushMs: 3500,
   maxBatchSize: 15,
 });
@@ -37,6 +36,15 @@ const BOT_UA_RE =
 const GEOHASH_RE = /^[0-9b-hjkmnp-z]+$/i;
 const STREET_TOKEN_RE =
   /\b(st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|ct|court|way|pkwy|parkway|pl|place|cir|circle|trl|trail|hwy|highway|apt|unit|ste|suite)\b/i;
+const BLOCKED_PROP_KEYS = new Set([
+  '$current_url',
+  '$initial_current_url',
+  '$referrer',
+  '$initial_referrer',
+  '$set_once',
+  '$ip',
+  'ip',
+]);
 
 function makeId(prefix = 'ds') {
   if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -239,11 +247,12 @@ export function createAnalyticsClient(options = {}) {
   let visitorState = null;
   let sessionState = null;
   let lifecycleBound = false;
+  let memOptOut = false;
 
   const isBot = isBotEnvironment(nav?.userAgent || '', Boolean(nav?.webdriver));
 
   function isActive() {
-    if (!cfg.enabled || !cfg.apiKey || isBot) return false;
+    if (!cfg.enabled || !cfg.endpoint || isBot || memOptOut) return false;
     return !readOptOutFlag(localStore);
   }
 
@@ -318,7 +327,8 @@ export function createAnalyticsClient(options = {}) {
   }
 
   function deliverPayload(payloadObj, useBeacon = false) {
-    const endpoint = `${String(cfg.apiHost || '').replace(/\/+$/, '')}/batch/`;
+    const endpoint = String(cfg.endpoint || '').trim();
+    if (!endpoint) return false;
     const body = JSON.stringify(payloadObj);
     if (sendTransport) {
       sendTransport({ endpoint, body, payload: payloadObj, useBeacon });
@@ -334,7 +344,6 @@ export function createAnalyticsClient(options = {}) {
       try {
         globalThis.fetch(endpoint, {
           method: 'POST',
-          mode: 'cors',
           keepalive: true,
           credentials: 'omit',
           headers: { 'Content-Type': 'text/plain' },
@@ -369,7 +378,7 @@ export function createAnalyticsClient(options = {}) {
         approxBytes += sz;
       }
       if (batch.length === 0) break;
-      deliverPayload({ api_key: cfg.apiKey, batch }, useBeacon);
+      deliverPayload({ batch }, useBeacon);
       sentCount += batch.length;
     }
     return sentCount;
@@ -403,7 +412,7 @@ export function createAnalyticsClient(options = {}) {
     const safeProps = {};
     for (const [k, v] of Object.entries(props || {})) {
       if (v === undefined) continue;
-      if (k === '$current_url' || k === '$initial_current_url' || k === '$referrer' || k === '$initial_referrer' || k === '$set_once' || k === '$ip') {
+      if (BLOCKED_PROP_KEYS.has(k)) {
         continue;
       }
       safeProps[k] = v;
@@ -468,8 +477,9 @@ export function createAnalyticsClient(options = {}) {
   }
 
   function setOptOut(optOut) {
-    const val = writeOptOutFlag(Boolean(optOut), localStore);
-    if (val) {
+    memOptOut = Boolean(optOut);
+    const val = writeOptOutFlag(memOptOut, localStore);
+    if (memOptOut || val) {
       queue.length = 0;
       visitorState = null;
       if (flushTimer) {
@@ -477,12 +487,12 @@ export function createAnalyticsClient(options = {}) {
         flushTimer = null;
       }
     }
-    return val;
+    return memOptOut || val;
   }
 
   return {
     isActive,
-    isOptedOut: () => readOptOutFlag(localStore),
+    isOptedOut: () => memOptOut || readOptOutFlag(localStore),
     setOptOut,
     track,
     trackSessionStart,
