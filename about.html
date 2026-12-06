@@ -125,7 +125,8 @@
         <h2>What talks to the network (honest disclosure)</h2>
         <ul class="ds-about-list">
           <li><strong>drive.ski servers:</strong> Static files only. Every visitor downloads the exact same public corridor JSON feeds. drive.ski has no backend user database, no login, and never receives your street address or GPS coordinates.</li>
-          <li><strong>Optional address search:</strong> If you type an address into the search box (3+ characters, after a brief pause), your browser sends that partial search text and your IP address directly to OpenStreetMap's public Photon geocoder (<span class="ds-about-code">photon.komoot.io</span>), a third-party service we do not control, to return location suggestions. Once you tap a result, your browser converts it locally to a 6-character zone and discards the address. If you tap a city button, tap GPS, enter <span class="ds-about-code">lat, lon</span> coordinates, or open a saved short link, zero external geocoder requests are made.</li>
+          <li><strong>Self-hosted Colorado autocomplete:</strong> Typing a Colorado city, town, area, or 5-digit ZIP code searches a bundled 21 KB static file (<span class="ds-about-code">api/v1/places.json</span>, built from public-domain US Census 2024 Gazetteer data) 100% locally inside your browser. Zero keystrokes are sent to any external server while typing.</li>
+          <li><strong>Opt-in street lookup:</strong> Only if you explicitly tap <em>Search exact street via OpenStreetMap</em> for a specific street number does your browser send that single query (and your IP address) to OpenStreetMap's public Photon geocoder (<span class="ds-about-code">photon.komoot.io</span>), a third-party service we do not control. Once you pick a result, your browser converts it locally to a 6-character zone and discards the street address. City pills, ZIPs, GPS, coordinate strings, and saved short links never call Photon.</li>
           <li><strong>Local browser storage:</strong> Your device stores only three fields locally: last resort, direction (<span class="ds-about-code">wb</span> or <span class="ds-about-code">eb</span>), and your 6-character zone code.</li>
         </ul>
       </section>
@@ -154,6 +155,7 @@
         <div class="ds-links-row">
           <a href="api/v1/index.json">index.json</a>
           <a href="api/v1/feeders.json">feeders.json</a>
+          <a href="api/v1/places.json">places.json</a>
           <a href="api/v1/receipts.json">receipts.json</a>
           <a href="llms.txt">llms.txt</a>
           <a href="openapi.json">openapi.json</a>

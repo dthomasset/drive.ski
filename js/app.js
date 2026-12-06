@@ -25,6 +25,7 @@ import {
   formatTempF,
 } from './view_model.js';
 import { attachCurveScrub, renderWaveCurve } from './curve.js';
+import { looksLikeStreetQuery, searchLocalPlaces } from './places_search.js';
 
 const STORAGE_KEY = 'drive_ski_state_v2';
 const PHOTON_URL = 'https://photon.komoot.io/api/';
@@ -33,6 +34,7 @@ const CO_BBOX = '-106.5,38.5,-104.2,40.9';
 const state = {
   index: null,
   feeders: null,
+  places: null,
   resortCache: new Map(),
   receipts: null,
   resort: 'breck',
@@ -42,7 +44,6 @@ const state = {
   explicitDate: false,
   selectedHour: null,
   deferredPrompt: null,
-  searchTimer: null,
   vm: null,
   curvePoints: [],
 };
@@ -470,8 +471,8 @@ function wireOriginSearch() {
   const gpsBtn = document.getElementById('ds-gps-btn');
   if (!input || !suggest) return;
 
-  const selectCoord = (lat, lon) => {
-    state.geohash = encodeGeohash(lat, lon, 6);
+  const selectZone = (gh) => {
+    state.geohash = gh;
     state.selectedHour = null;
     input.value = '';
     suggest.hidden = true;
@@ -482,59 +483,89 @@ function wireOriginSearch() {
     showToast(`Anonymous zone ${state.geohash}`);
   };
 
+  const runOptInStreetLookup = async (q) => {
+    suggest.innerHTML = '<div class="ds-suggest__item"><span>Searching OpenStreetMap...</span></div>';
+    suggest.hidden = false;
+    try {
+      const res = await fetch(`${PHOTON_URL}?q=${encodeURIComponent(q)}&bbox=${CO_BBOX}&limit=5`);
+      if (!res.ok) throw new Error('photon');
+      const data = await res.json();
+      const feats = (data.features || []).filter((f) => Array.isArray(f.geometry?.coordinates));
+      if (feats.length === 0) {
+        suggest.innerHTML = '<div class="ds-suggest__item"><span>No street matches found in Colorado</span></div>';
+        return;
+      }
+      suggest.innerHTML = feats
+        .map((f, idx) => {
+          const [lon, lat] = f.geometry.coordinates;
+          const gh = encodeGeohash(lat, lon, 6);
+          const p = f.properties || {};
+          const label = [p.housenumber && p.street ? `${p.housenumber} ${p.street}` : p.name || p.street, p.city || p.county]
+            .filter(Boolean)
+            .slice(0, 2)
+            .join(', ') || 'Colorado';
+          return `<button type="button" class="ds-suggest__item" data-idx="${idx}" role="option"><span>${esc(label)}</span><span class="ds-suggest__sub">${gh}</span></button>`;
+        })
+        .join('');
+      suggest.querySelectorAll('.ds-suggest__item').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const [lon, lat] = feats[Number(btn.dataset.idx)].geometry.coordinates;
+          selectZone(encodeGeohash(lat, lon, 6));
+        });
+      });
+    } catch {
+      suggest.innerHTML = '<div class="ds-suggest__item"><span>Street lookup unavailable; pick a city or ZIP</span></div>';
+    }
+  };
+
   input.addEventListener('input', () => {
     const q = input.value.trim();
-    clearTimeout(state.searchTimer);
-    if (q.length < 3) {
+    if (q.length < 2) {
       suggest.hidden = true;
       suggest.innerHTML = '';
       return;
     }
+
     const direct = parseLatLonString(q);
     if (direct) {
       const gh = encodeGeohash(direct.lat, direct.lon, 6);
       suggest.innerHTML = `<button type="button" class="ds-suggest__item" role="option"><span>Use coordinates</span><span class="ds-suggest__sub">${gh}</span></button>`;
       suggest.hidden = false;
-      suggest.querySelector('button').addEventListener('click', () => selectCoord(direct.lat, direct.lon));
+      suggest.querySelector('button').addEventListener('click', () => selectZone(gh));
       return;
     }
 
-    state.searchTimer = setTimeout(async () => {
-      try {
-        const res = await fetch(`${PHOTON_URL}?q=${encodeURIComponent(q)}&bbox=${CO_BBOX}&limit=5`);
-        if (!res.ok) return;
-        const data = await res.json();
-        const feats = (data.features || []).filter((f) => Array.isArray(f.geometry?.coordinates));
-        if (feats.length === 0) {
-          suggest.hidden = true;
-          return;
-        }
-        suggest.innerHTML = feats
-          .map((f, idx) => {
-            const [lon, lat] = f.geometry.coordinates;
-            const gh = encodeGeohash(lat, lon, 6);
-            const p = f.properties || {};
-            const label = [p.name, p.street, p.city || p.county].filter(Boolean).slice(0, 2).join(', ') || 'Colorado';
-            return `<button type="button" class="ds-suggest__item" data-idx="${idx}" role="option"><span>${esc(label)}</span><span class="ds-suggest__sub">${gh}</span></button>`;
-          })
-          .join('');
-        suggest.hidden = false;
-        suggest.querySelectorAll('.ds-suggest__item').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const [lon, lat] = feats[Number(btn.dataset.idx)].geometry.coordinates;
-            selectCoord(lat, lon);
-          });
-        });
-      } catch {
-        suggest.hidden = true;
-      }
-    }, 260);
+    const matches = searchLocalPlaces(state.places, q, 6);
+    const itemsHtml = matches
+      .map(
+        (m, idx) =>
+          `<button type="button" class="ds-suggest__item" data-local="${idx}" role="option"><span>${esc(m.label)} <span style="color:var(--muted);font-weight:400;">· ${esc(m.sub)}</span></span><span class="ds-suggest__sub">${m.geohash}</span></button>`,
+      )
+      .join('');
+
+    const showStreetOptIn = looksLikeStreetQuery(q) || (matches.length === 0 && q.length >= 4);
+    const optInHtml = showStreetOptIn
+      ? `<button type="button" class="ds-suggest__item" data-street="1" role="option"><span>Search exact street via OpenStreetMap →</span><span class="ds-suggest__sub">opt-in</span></button>`
+      : '';
+
+    if (!itemsHtml && !optInHtml) {
+      suggest.hidden = true;
+      suggest.innerHTML = '';
+      return;
+    }
+
+    suggest.innerHTML = itemsHtml + optInHtml;
+    suggest.hidden = false;
+    suggest.querySelectorAll('[data-local]').forEach((btn) => {
+      btn.addEventListener('click', () => selectZone(matches[Number(btn.dataset.local)].geohash));
+    });
+    suggest.querySelector('[data-street]')?.addEventListener('click', () => runOptInStreetLookup(q));
   });
 
   gpsBtn?.addEventListener('click', () => {
     if (!navigator.geolocation) return showToast('Location unavailable');
     navigator.geolocation.getCurrentPosition(
-      (pos) => selectCoord(pos.coords.latitude, pos.coords.longitude),
+      (pos) => selectZone(encodeGeohash(pos.coords.latitude, pos.coords.longitude, 6)),
       () => showToast('Location permission denied'),
       { enableHighAccuracy: false, timeout: 7000 },
     );
@@ -645,13 +676,15 @@ async function init() {
   }
 
   try {
-    const [indexData, feedersData] = await Promise.all([
+    const [indexData, feedersData, placesData] = await Promise.all([
       fetchJson('api/v1/index.json'),
       fetchJson('api/v1/feeders.json').catch(() => null),
+      fetchJson('api/v1/places.json').catch(() => null),
       getResortFeed(state.resort),
     ]);
     state.index = indexData;
     state.feeders = feedersData;
+    state.places = placesData;
     renderAll();
   } catch {
     const statEl = document.getElementById('ds-stat');

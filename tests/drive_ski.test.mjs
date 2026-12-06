@@ -23,6 +23,7 @@ import {
   resolveDefaultDate,
   shortRouteLabel,
 } from '../js/view_model.js';
+import { looksLikeStreetQuery, searchLocalPlaces } from '../js/places_search.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -292,6 +293,26 @@ test('formatting helpers obey XhYm and short route rules', () => {
   assert.equal(shortRouteLabel('CO-119 Boulder Cyn'), 'CO-119');
 });
 
+test('self-hosted Colorado places autocomplete resolves ZIPs, cities, pasted addresses, and street detection offline', () => {
+  const bundle = {
+    p: [
+      ['Arvada', 'City', '9xj4x5'],
+      ['Boulder', 'City', '9xj5ss'],
+      ['Gunbarrel', 'Area', '9xj5vq'],
+      ['80002', 'Arvada ZIP', '9xj62h'],
+      ['80302', 'Boulder ZIP', '9xj5sk'],
+    ],
+  };
+
+  assert.equal(searchLocalPlaces(bundle, '80302')[0].geohash, '9xj5sk');
+  assert.equal(searchLocalPlaces(bundle, 'arv')[0].label, 'Arvada');
+  assert.equal(searchLocalPlaces(bundle, '7500 Grandview Ave, Arvada, CO 80002')[0].label, '80002');
+  assert.equal(searchLocalPlaces(bundle, '7500 Grandview Ave, Arvada')[0].label, 'Arvada');
+  assert.equal(searchLocalPlaces(bundle, '40.015, -105.27')[0].label, 'Use coordinates');
+  assert.equal(looksLikeStreetQuery('7500 Grandview Ave'), true);
+  assert.equal(looksLikeStreetQuery('Boulder'), false);
+});
+
 test('public repository files contain zero em-dashes, PII, or banned vendor names', () => {
   const files = [
     'index.html',
@@ -303,6 +324,7 @@ test('public repository files contain zero em-dashes, PII, or banned vendor name
     'js/geohash.js',
     'js/view_model.js',
     'js/curve.js',
+    'js/places_search.js',
     'js/app.js',
   ];
   const banned = [/\u2014/, /&mdash;/i, /\bpoplar\b/i, /\bthomasset\b/i, /\bHERE\b/, /open-meteo/i];
