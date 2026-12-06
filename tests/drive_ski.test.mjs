@@ -599,15 +599,17 @@ test('why_sheet builds route-aware ribbons for US-6, I-70, US-285, US-24, CO-119
     },
   };
 
-  // 1. US-6 Clear Creek with live virtual detector speed: Golden -> Floyd Hill (MP 244) -> Silverthorne (MP 205), ZERO El Rancho MP 250-252!
+  // 1. US-6 Clear Creek with live virtual detector speed: Golden -> US-6 Jct (MP 244) -> Silverthorne (MP 205), ZERO Floyd Hill or El Rancho!
   const us6Live = buildCorridorSegments(liveI70Wb, { slug: 'breck', short: 'Breck', corridorId: 'I-70' }, 'wb', {
     activePt: { gateway: 'g_us6_golden', route: 'US-6 Clear Creek', routeShort: 'US-6' },
     liveRoutes,
   });
   assert.equal(us6Live.unmeasured, false);
   assert.equal(us6Live.leftLabel, 'Golden (US-6)');
-  assert.equal(us6Live.midLabel, 'Floyd Hill (MP 244)');
+  assert.equal(us6Live.midLabel, 'US-6 Jct (MP 244)');
   assert.equal(us6Live.rightLabel, 'Silverthorne (MP 205)');
+  assert.ok(!us6Live.highlights.some((h) => String(h.label).includes('Floyd Hill') || String(h.mpRange).includes('Floyd Hill')),
+    'US-6 Clear Creek bypass ribbon must never label stretches or junction as Floyd Hill');
   assert.equal(us6Live.ribbon[0].isUs6, true);
   assert.equal(us6Live.ribbon[0].status, 'SLOW');
   const i70Parts = us6Live.ribbon.filter((s) => !s.isUs6);

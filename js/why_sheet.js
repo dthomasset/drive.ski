@@ -29,7 +29,7 @@ const I70_WEST_EXIT_MP = {
 };
 
 const I70_EAST_GATEWAY_MP = 259;
-const I70_FLOYD_HILL_MP = 244;
+const I70_US6_JUNCTION_MP = 244;
 const US6_CLEAR_CREEK_LEN_MI = 12.0;
 
 const ROUTE_DISPLAY_META = {
@@ -50,7 +50,8 @@ const I70_LANDMARKS = [
   [228, 'Georgetown'],
   [232, 'Empire'],
   [240, 'Idaho Springs'],
-  [244, 'Floyd Hill'],
+  [244, 'US-6 Jct'],
+  [247, 'Floyd Hill'],
   [252, 'El Rancho'],
   [259, 'C-470'],
 ];
@@ -419,7 +420,7 @@ function buildUs6PlusI70Segments(liveDir, resort, dir, liveUs6) {
   const us6Measured = Boolean(liveUs6 && (liveUs6.measured || liveUs6.has_closure));
   let us6Ribbon;
   let us6Highlight;
-  const us6MpRange = dir === 'wb' ? 'Golden → Floyd Hill' : 'Floyd Hill → Golden';
+  const us6MpRange = dir === 'wb' ? 'Golden → Exit 244' : 'Exit 244 → Golden';
 
   if (us6Measured) {
     const us6Status = liveUs6.has_closure ? 'CLOSED' : normalizeStatus(liveUs6.status);
@@ -453,7 +454,7 @@ function buildUs6PlusI70Segments(liveDir, resort, dir, liveUs6) {
     };
   }
 
-  const i70Slice = buildRadarCorridorSlice(liveDir, resort, dir, I70_FLOYD_HILL_MP);
+  const i70Slice = buildRadarCorridorSlice(liveDir, resort, dir, I70_US6_JUNCTION_MP);
   if (!i70Slice && !us6Measured) {
     return {
       unmeasured: true,
@@ -474,7 +475,7 @@ function buildUs6PlusI70Segments(liveDir, resort, dir, liveUs6) {
 
   const westEnd = i70Slice
     ? `${nearestLandmark(i70Slice.minMp)} (MP ${Math.round(i70Slice.minMp)})`
-    : 'Floyd Hill (MP 244)';
+    : 'US-6 Jct (MP 244)';
   const eastEnd = 'Golden (US-6)';
   const destName = resort?.short || 'Resort';
 
@@ -486,7 +487,7 @@ function buildUs6PlusI70Segments(liveDir, resort, dir, liveUs6) {
     dirLabel: dir === 'wb' ? 'Westbound' : 'Eastbound',
     freshLabel: formatFreshAge(minFreshnessS(liveDir?.freshness_s, liveUs6?.freshness_s)),
     leftLabel: dir === 'wb' ? eastEnd : westEnd,
-    midLabel: i70Slice ? 'Floyd Hill (MP 244)' : '',
+    midLabel: i70Slice ? 'US-6 Jct (MP 244)' : '',
     rightLabel: dir === 'wb' ? westEnd : eastEnd,
     ribbon,
     highlights,
@@ -533,7 +534,7 @@ export function buildCorridorSegments(liveDir, resort, dir = 'wb', opts = {}) {
 
   const eastEnd = slice.isI70 ? `${nearestLandmark(slice.maxMp)} (MP ${Math.round(slice.maxMp)})` : `MP ${Math.round(slice.maxMp)}`;
   const westEnd = slice.isI70 ? `${nearestLandmark(slice.minMp)} (MP ${Math.round(slice.minMp)})` : `MP ${Math.round(slice.minMp)}`;
-  const midLabel = slice.isI70 && slice.maxMp >= 244 && slice.minMp <= 240 ? 'Floyd Hill' : '';
+  const midLabel = slice.isI70 && slice.maxMp >= 248 && slice.minMp <= 240 ? 'Floyd Hill' : '';
 
   return {
     unmeasured: false,
@@ -669,7 +670,7 @@ export function extractRoadPills(vm, activePt) {
   // 2. Active CDOT closures, traction rules, chain rules, and road surface conditions strictly on the user's route (Today only)
   const explicitKey = resolveExplicitRouteKey(activePt);
   const isStandaloneAlt = Boolean(explicitKey && explicitKey in ROUTE_DISPLAY_META);
-  const maxMpOverride = explicitKey === 'g_us6_golden' ? I70_FLOYD_HILL_MP : null;
+  const maxMpOverride = explicitKey === 'g_us6_golden' ? I70_US6_JUNCTION_MP : null;
   const { clipLo, clipHi } = corridorClipBounds(vm.resort, maxMpOverride);
   const routeIncidents = isToday
     ? isStandaloneAlt
