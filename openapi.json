@@ -106,7 +106,15 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["schema_version", "bounds", "gateways", "dur_min", "dist_km"]
+                  "required": ["schema_version", "bounds", "gateways", "dur_min", "dist_km"],
+                  "properties": {
+                    "schema_version": { "type": "string" },
+                    "bounds": { "type": "object" },
+                    "gateways": { "type": "array", "items": { "type": "object" } },
+                    "places": { "type": "array", "items": { "type": "object" } },
+                    "dur_min": { "type": "array", "items": { "type": "number" } },
+                    "dist_km": { "type": "array", "items": { "type": "number" } }
+                  }
                 }
               }
             }
@@ -125,7 +133,21 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["schema_version", "count", "p"]
+                  "required": ["schema_version", "count", "p"],
+                  "properties": {
+                    "schema_version": { "type": "string" },
+                    "attribution": { "type": "string" },
+                    "count": { "type": "integer" },
+                    "p": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "minItems": 3,
+                        "maxItems": 3
+                      }
+                    }
+                  }
                 }
               }
             }

@@ -24,10 +24,12 @@
    - US Census Colorado cities, areas & ZIPs (geohash-6): `https://drive.ski/api/v1/places.json`
 5. **Forecast Verification Scorecard:**
    - `https://drive.ski/api/v1/receipts.json`
-6. **Formal Schemas & Agent Guide:**
+6. **Formal Schemas, Agent Skill & MCP Server:**
+   - Installable Agent Skill: `https://drive.ski/SKILL.md`
    - Human + Developer Agent Guide: `https://drive.ski/agents.html`
    - OpenAPI 3.1: `https://drive.ski/openapi.json`
    - A2A Agent Card: `https://drive.ski/.well-known/agent-card.json`
+   - Zero-dependency Stdio & Streamable HTTP MCP Server: `mcp/server.mjs` and `mcp/worker.mjs` in the `drive.ski` repository (`get_ski_departure`, `get_corridor_status`, `list_resorts`, `get_accuracy_receipts`).
 
 ## How to Interpret Resort JSON (`schema_version: "2.0"`)
 

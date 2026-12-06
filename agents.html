@@ -122,11 +122,31 @@
       <section class="ds-doc-sec">
         <h2>Standard machine-discovery contracts</h2>
         <ul class="ds-doc-list">
+          <li><a href="SKILL.md" class="ds-link">/SKILL.md</a>: Drop-in Agent Skill file for Claude Code, Cursor, Codex, OpenClaw, and Antigravity.</li>
           <li><a href="llms.txt" class="ds-link">/llms.txt</a>: Plain-text agent handbook with workflow, schema guide, and honesty guardrails.</li>
-          <li><a href="openapi.json" class="ds-link">/openapi.json</a>: OpenAPI 3.1.0 specification ready for tool-use import (OpenAI, Claude, Gemini, LangChain).</li>
+          <li><a href="openapi.json" class="ds-link">/openapi.json</a>: OpenAPI 3.1.0 specification ready for tool-use import (ChatGPT Actions, LangChain, Gemini).</li>
           <li><a href=".well-known/agent-card.json" class="ds-link">/.well-known/agent-card.json</a>: A2A (Agent-to-Agent) discovery card listing capabilities and endpoints.</li>
           <li><a href="api/v1/index.json" class="ds-link">/api/v1/index.json</a>: 1-GET master catalog with live status across all 7 corridors, 10 resort quality flags, and 6 hubs.</li>
         </ul>
+      </section>
+
+      <section class="ds-doc-sec">
+        <h2>Installable Skill &amp; Zero-Dependency MCP Server</h2>
+        <p>
+          Drop the public skill straight into any Agent Skills compatible assistant:
+        </p>
+        <pre class="ds-pre">curl -fsSL https://drive.ski/SKILL.md -o ~/.agents/skills/drive-ski/SKILL.md</pre>
+        <p>
+          Or connect the zero-dependency Node 18+ MCP server (<span class="ds-code">mcp/server.mjs</span> for stdio, or <span class="ds-code">mcp/worker.mjs</span> for Cloudflare Workers Streamable HTTP) exposing four tools: <span class="ds-code">get_ski_departure</span>, <span class="ds-code">get_corridor_status</span>, <span class="ds-code">list_resorts</span>, and <span class="ds-code">get_accuracy_receipts</span>:
+        </p>
+        <pre class="ds-pre">{
+  "mcpServers": {
+    "drive-ski": {
+      "command": "node",
+      "args": ["/path/to/drive.ski/mcp/server.mjs"]
+    }
+  }
+}</pre>
       </section>
 
       <section class="ds-doc-sec">

@@ -318,6 +318,9 @@ test('public repository files contain zero em-dashes, PII, or banned vendor name
     'index.html',
     'about.html',
     'agents.html',
+    'SKILL.md',
+    'robots.txt',
+    'sitemap.xml',
     '404.html',
     'manifest.webmanifest',
     'sw.js',
@@ -327,6 +330,10 @@ test('public repository files contain zero em-dashes, PII, or banned vendor name
     'js/curve.js',
     'js/places_search.js',
     'js/app.js',
+    'mcp/tools.mjs',
+    'mcp/server.mjs',
+    'mcp/worker.mjs',
+    'mcp/package.json',
   ];
   const banned = [/\u2014/, /&mdash;/i, /\bpoplar\b/i, /\bthomasset\b/i, /\bHERE\b/, /open-meteo/i];
   for (const rel of files) {

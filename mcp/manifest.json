@@ -1,0 +1,65 @@
+{
+  "protocolVersion": "2025-03-26",
+  "serverInfo": {
+    "name": "drive-ski",
+    "version": "2.0.0"
+  },
+  "tools": [
+    {
+      "name": "get_ski_departure",
+      "description": "Compute optimal Colorado ski-day departure or return window, hourly curve, adaptive multi-gateway routes, CDOT speeds, NWS alerts, and anonymous drive.ski short link.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resort": {
+            "type": "string",
+            "description": "Resort slug or name (breck, keystone, copper, vail, bc, abasin, loveland, wp, eldora, steamboat)."
+          },
+          "origin": {
+            "type": "string",
+            "description": "Front Range city/area, 5-digit CO ZIP, 6-char geohash, or lat/lon string; defaults to Denver."
+          },
+          "direction": {
+            "type": "string",
+            "enum": ["wb", "eb"],
+            "description": "wb = Going Up (default), eb = Going Home."
+          },
+          "date": {
+            "type": "string",
+            "description": "Optional YYYY-MM-DD within the 8-day forecast window."
+          }
+        },
+        "required": ["resort"]
+      }
+    },
+    {
+      "name": "get_corridor_status",
+      "description": "Read live directional CDOT radar speeds, sensor coverage, closures, and active Colorado NWS winter alerts across all 7 mountain corridors.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corridor": {
+            "type": "string",
+            "description": "Optional corridor filter (I-70, US-6, US-285, US-40, CO-119, CO-72, US-24)."
+          }
+        }
+      }
+    },
+    {
+      "name": "list_resorts",
+      "description": "List all 10 supported Colorado ski resorts with lift hours, resort type, data_quality provenance flags, and live corridor status.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "get_accuracy_receipts",
+      "description": "Fetch drive.ski self-graded forecast accuracy receipts (rolling MAE, within-15m hit rate, pending calls, and CDOT radar comparisons).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ]
+}

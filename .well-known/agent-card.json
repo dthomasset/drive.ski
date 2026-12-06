@@ -39,6 +39,7 @@
     "receipts_json": "https://drive.ski/api/v1/receipts.json",
     "resort_feed_template": "https://drive.ski/api/v1/resorts/{slug}.json",
     "llms_txt": "https://drive.ski/llms.txt",
+    "skill_md": "https://drive.ski/SKILL.md",
     "openapi": "https://drive.ski/openapi.json",
     "agents_guide": "https://drive.ski/agents.html"
   }
