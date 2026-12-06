@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "ski.drive/drive-ski",
   "title": "Drive.Ski - Colorado Ski Departure Timing",
-  "description": "Colorado ski departure timing, I-70/pass traffic, NWS alerts & radar receipts via drive.ski.",
-  "version": "2.0.0",
+  "description": "When to leave for 10 Colorado ski resorts and head home, graded against CDOT radar (drive.ski).",
+  "version": "2.0.1",
   "websiteUrl": "https://drive.ski",
   "icons": [
     {

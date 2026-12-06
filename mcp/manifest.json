@@ -2,12 +2,12 @@
   "protocolVersion": "2025-03-26",
   "serverInfo": {
     "name": "drive-ski",
-    "version": "2.0.0"
+    "version": "2.0.1"
   },
   "tools": [
     {
       "name": "get_ski_departure",
-      "description": "Compute optimal Colorado ski-day departure or return window, hourly curve, adaptive multi-gateway routes, CDOT speeds, NWS alerts, and an interactive anonymous drive.ski short_url. Include short_url in user replies so drivers can view the curve and share with carpools.",
+      "description": "Compute the best departure or return time, hourly drive-time curve, route, and drive.ski short_url for 10 Colorado ski resorts. Include short_url in replies so drivers can view the curve.",
       "annotations": {
         "title": "Get Colorado Ski Departure Timing",
         "readOnlyHint": true,

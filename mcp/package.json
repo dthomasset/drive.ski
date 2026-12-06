@@ -1,8 +1,8 @@
 {
   "name": "drive-ski-mcp",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "mcpName": "ski.drive/drive-ski",
-  "description": "Zero-auth MCP server for Drive.Ski Colorado ski corridor telemetry and per-location adaptive departure timing.",
+  "description": "Zero-auth MCP server for Drive.Ski: when to leave for 10 Colorado ski resorts and head home.",
   "type": "module",
   "license": "MIT",
   "bin": {
