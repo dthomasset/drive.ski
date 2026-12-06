@@ -1,12 +1,13 @@
 {
   "schema_version": "2.0",
-  "generated_at_utc": "2026-12-06T03:58:20.578836+00:00",
-  "local_time": "2026-12-05 20:58 MST",
+  "generated_at_utc": "2026-12-06T04:36:39.076569+00:00",
+  "local_time": "2026-12-05 21:36 MST",
   "timezone": "America/Denver",
   "refresh_cadence_minutes": 15,
   "endpoints": {
     "index": "https://drive.ski/api/v1/index.json",
     "corridor": "https://drive.ski/api/v1/corridor.json",
+    "feeders": "https://drive.ski/api/v1/feeders.json",
     "receipts": "https://drive.ski/api/v1/receipts.json",
     "resort_template": "https://drive.ski/api/v1/resorts/{slug}.json",
     "openapi": "https://drive.ski/openapi.json",
@@ -16,9 +17,9 @@
   "corridor_status_summary": {
     "I-70": {
       "wb_status": "STOPPED",
-      "wb_coverage_pct": 95.2,
+      "wb_coverage_pct": 97.8,
       "eb_status": "SLOW",
-      "eb_coverage_pct": 95.2
+      "eb_coverage_pct": 91.7
     },
     "US-6": {
       "wb_status": "CLOSED",

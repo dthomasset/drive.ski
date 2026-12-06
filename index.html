@@ -1,52 +1,145 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Drive.Ski - Colorado Ski Corridor Open Data Feed</title>
-  <style>
-    :root { color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; }
-    body { max-width: 760px; margin: 40px auto; padding: 0 20px; line-height: 1.55; }
-    h1 { font-size: 1.8rem; margin-bottom: 0.25rem; }
-    h2 { font-size: 1.15rem; margin-top: 1.8rem; }
-    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92em; }
-    ul { padding-left: 1.25rem; }
-    li { margin: 0.35rem 0; }
-    .meta { opacity: 0.78; font-size: 0.95rem; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#faf9f6" />
+  <meta name="description" content="One clear departure time for Colorado ski resorts and going home. CDOT + NWS timing with anonymous geohash short links." />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="drive.ski" />
+  <title>drive.ski</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="alternate" type="application/json" title="Drive.Ski Master Catalog" href="api/v1/index.json" />
+  <link rel="alternate" type="application/json" title="Drive.Ski Corridor Feed" href="api/v1/corridor.json" />
+  <link rel="describedby" type="text/plain" title="Agent Handbook (llms.txt)" href="llms.txt" />
+  <link rel="stylesheet" href="styles/app.css" />
 </head>
 <body>
-  <h1>Drive.Ski Open Corridor Data Feed</h1>
-  <p class="meta">Zero-auth, structured Colorado ski corridor telemetry, ski-day departure windows, and radar-graded accuracy receipts updated every 15 minutes.</p>
+  <a href="#ds-main" class="skip-link">Skip to departure time</a>
 
-  <h2>Agent &amp; Machine Discovery</h2>
-  <ul>
-    <li><a href="/api/v1/index.json"><code>/api/v1/index.json</code></a> - 1-GET master catalog (live corridor status, resort quality flags, hubs, endpoints)</li>
-    <li><a href="/llms.txt"><code>/llms.txt</code></a> - Agent handbook &amp; provenance rules</li>
-    <li><a href="/openapi.json"><code>/openapi.json</code></a> - OpenAPI 3.1 schema</li>
-    <li><a href="/.well-known/agent-card.json"><code>/.well-known/agent-card.json</code></a> - A2A Agent Card</li>
-  </ul>
+  <div class="ds-page">
+    <div class="ds-upper">
+      <header class="ds-top">
+        <a href="./" class="ds-brand">drive.ski</a>
+        <div class="ds-top-meta">
+          <button type="button" class="ds-quiet-btn" id="ds-install-btn" hidden>Install</button>
+          <span id="ds-fresh">Loading...</span>
+          <span aria-hidden="true">·</span>
+          <button type="button" class="ds-quiet-btn" popovertarget="ds-receipts-pop">Receipts</button>
+        </div>
+      </header>
 
-  <h2>Core JSON Feeds</h2>
-  <ul>
-    <li><a href="/api/v1/corridor.json"><code>/api/v1/corridor.json</code></a> - Live CDOT speeds/incidents, NWS winter alerts, and 8-day hourly corridor curves</li>
-    <li><a href="/api/v1/receipts.json"><code>/api/v1/receipts.json</code></a> - Self-graded forecast vs. measured CDOT radar scorecard</li>
-  </ul>
+      <main id="ds-main" class="ds-main" tabindex="-1">
+        <div class="ds-madlib" aria-label="Trip selector">
+          <span id="ds-madlib-body" class="ds-madlib-body">
+            <button type="button" class="ds-tap" popovertarget="ds-origin-pop" id="ds-origin-word">Denver</button>
+            <span class="ds-arrow" aria-hidden="true">→</span>
+            <button type="button" class="ds-tap" popovertarget="ds-resort-pop" id="ds-resort-word">Breck</button>
+          </span>
+          <span class="ds-sep" aria-hidden="true">·</span>
+          <button type="button" class="ds-tap" popovertarget="ds-date-pop" id="ds-date-word">Tomorrow</button>
+          <button type="button" class="ds-flip" id="ds-flip-dir" title="Switch Going Up / Going Home" aria-label="Switch travel direction">⇄</button>
+        </div>
 
-  <h2>Per-Resort 1-GET Feeds (6 Front Range Hubs, Hourly Curves, 8-Day Outlook)</h2>
-  <ul>
-    <li><a href="/api/v1/resorts/breck.json">Breckenridge (<code>breck.json</code>)</a></li>
-    <li><a href="/api/v1/resorts/keystone.json">Keystone (<code>keystone.json</code>)</a></li>
-    <li><a href="/api/v1/resorts/copper.json">Copper Mountain (<code>copper.json</code>)</a></li>
-    <li><a href="/api/v1/resorts/vail.json">Vail (<code>vail.json</code>)</a></li>
-    <li><a href="/api/v1/resorts/bc.json">Beaver Creek (<code>bc.json</code>)</a></li>
-    <li><a href="/api/v1/resorts/abasin.json">Arapahoe Basin (<code>abasin.json</code>)</a></li>
-    <li><a href="/api/v1/resorts/loveland.json">Loveland (<code>loveland.json</code>)</a></li>
-    <li><a href="/api/v1/resorts/wp.json">Winter Park (<code>wp.json</code>)</a></li>
-    <li><a href="/api/v1/resorts/eldora.json">Eldora (<code>eldora.json</code>)</a></li>
-    <li><a href="/api/v1/resorts/steamboat.json">Steamboat (<code>steamboat.json</code>)</a></li>
-  </ul>
+        <section class="ds-hero" aria-live="polite">
+          <div class="ds-time-row">
+            <div class="ds-time" id="ds-time">--:--</div>
+            <button type="button" class="ds-reset-pill" id="ds-reset-best" hidden>Best</button>
+          </div>
+          <div class="ds-stat" id="ds-stat">Loading corridor timing...</div>
+        </section>
 
-  <p class="meta">Sources: CDOT COtrip / Wavetronix Radar / OpenTMS / RWIS / OTIS; NOAA/NWS (Public Domain); OpenStreetMap / OSRM (ODbL). Provided AS IS with zero SLA; always verify live closures and traction laws at <a href="https://www.cotrip.org/">COtrip.org</a>.</p>
+        <section class="ds-wave-section" aria-label="Hourly drive time curve">
+          <div class="ds-wave-host" id="ds-wave-host"></div>
+          <div class="ds-axis" id="ds-axis"></div>
+        </section>
+
+        <section class="ds-conf-section" aria-label="Forecast confidence">
+          <progress class="ds-hairline" id="ds-conf-bar" value="0" max="100" aria-label="Forecast confidence"></progress>
+          <div class="ds-meta-row">
+            <span id="ds-conf-text">CDOT + NWS</span>
+            <span id="ds-alert-text"></span>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <footer class="ds-foot">
+      <div class="ds-foot-actions">
+        <button type="button" class="ds-foot-btn ds-foot-btn--strong" id="ds-share-btn">Share</button>
+        <button type="button" class="ds-foot-btn" popovertarget="ds-why-pop">Why ▾</button>
+        <button type="button" class="ds-foot-btn" id="ds-copy-btn">Copy link</button>
+      </div>
+      <div class="ds-zone-foot">
+        <span id="ds-short-display">drive.ski</span>
+        <span aria-hidden="true">·</span>
+        <a href="https://www.cotrip.org/" target="_blank" rel="noopener">COtrip.org</a>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Origin / Anonymous Address Sheet -->
+  <div id="ds-origin-pop" class="ds-sheet" popover>
+    <div class="ds-sheet__head">
+      <h2>Starting Zone</h2>
+      <button type="button" class="ds-sheet__close" popovertarget="ds-origin-pop" popovertargetaction="hide">Done</button>
+    </div>
+    <div class="ds-sheet__body">
+      <div class="ds-search-row">
+        <input type="search" id="ds-address-input" class="ds-input" placeholder="Search Front Range address, ZIP, or city" autocomplete="off" />
+        <button type="button" id="ds-gps-btn" class="ds-pill-btn">GPS</button>
+      </div>
+      <div id="ds-suggest" class="ds-suggest" role="listbox" hidden></div>
+      <p class="ds-hint">Addresses convert locally to an anonymous 6-character zone (~0.4 mi) and are discarded. Nothing private enters the URL.</p>
+      <div class="ds-grid-pills" id="ds-hub-grid"></div>
+    </div>
+  </div>
+
+  <!-- Resort Picker Sheet -->
+  <div id="ds-resort-pop" class="ds-sheet" popover>
+    <div class="ds-sheet__head">
+      <h2 id="ds-resort-sheet-title">Destination</h2>
+      <button type="button" class="ds-sheet__close" popovertarget="ds-resort-pop" popovertargetaction="hide">Done</button>
+    </div>
+    <div class="ds-sheet__body">
+      <div class="ds-grid-pills" id="ds-resort-grid"></div>
+    </div>
+  </div>
+
+  <!-- Date Picker Sheet -->
+  <div id="ds-date-pop" class="ds-sheet" popover>
+    <div class="ds-sheet__head">
+      <h2>When</h2>
+      <button type="button" class="ds-sheet__close" popovertarget="ds-date-pop" popovertargetaction="hide">Done</button>
+    </div>
+    <div class="ds-sheet__body">
+      <div class="ds-grid-pills" id="ds-date-grid"></div>
+    </div>
+  </div>
+
+  <!-- Why / Gateways / Agents Sheet -->
+  <div id="ds-why-pop" class="ds-sheet" popover>
+    <div class="ds-sheet__head">
+      <h2>Why This Call</h2>
+      <button type="button" class="ds-sheet__close" popovertarget="ds-why-pop" popovertargetaction="hide">Done</button>
+    </div>
+    <div class="ds-sheet__body" id="ds-why-body">Loading details...</div>
+  </div>
+
+  <!-- Accuracy Receipts Sheet -->
+  <div id="ds-receipts-pop" class="ds-sheet" popover>
+    <div class="ds-sheet__head">
+      <h2>Accuracy Receipts</h2>
+      <button type="button" class="ds-sheet__close" popovertarget="ds-receipts-pop" popovertargetaction="hide">Done</button>
+    </div>
+    <div class="ds-sheet__body" id="ds-receipts-body">Loading receipts...</div>
+  </div>
+
+  <div id="ds-toast" class="ds-toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>

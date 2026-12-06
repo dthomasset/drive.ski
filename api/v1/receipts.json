@@ -1,7 +1,7 @@
 {
   "schema_version": "2.0",
-  "generated_at_utc": "2026-12-06T03:58:20.578836+00:00",
-  "local_time": "2026-12-05 20:58 MST",
+  "generated_at_utc": "2026-12-06T04:36:39.076569+00:00",
+  "local_time": "2026-12-05 21:36 MST",
   "methodology": "Frozen pre-departure ski-day forecasts graded against spatial-scoped, length-weighted CDOT radar speeds (confidence >= 50).",
   "summary": {
     "graded_count": 0,
