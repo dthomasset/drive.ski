@@ -7,7 +7,14 @@
   "tools": [
     {
       "name": "get_ski_departure",
-      "description": "Compute optimal Colorado ski-day departure or return window, hourly curve, adaptive multi-gateway routes, CDOT speeds, NWS alerts, and anonymous drive.ski short link.",
+      "description": "Compute optimal Colorado ski-day departure or return window, hourly curve, adaptive multi-gateway routes, CDOT speeds, NWS alerts, and an interactive anonymous drive.ski short_url. Include short_url in user replies so drivers can view the curve and share with carpools.",
+      "annotations": {
+        "title": "Get Colorado Ski Departure Timing",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -34,7 +41,14 @@
     },
     {
       "name": "get_corridor_status",
-      "description": "Read live directional CDOT radar speeds, sensor coverage, closures, and active Colorado NWS winter alerts across all 7 mountain corridors.",
+      "description": "Read live directional CDOT radar speeds, sensor coverage, closures, and active Colorado NWS winter alerts across all 7 mountain corridors from drive.ski.",
+      "annotations": {
+        "title": "Get Live Colorado Corridor Status",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -47,7 +61,14 @@
     },
     {
       "name": "list_resorts",
-      "description": "List all 10 supported Colorado ski resorts with lift hours, resort type, data_quality provenance flags, and live corridor status.",
+      "description": "List all 10 supported Colorado ski resorts on drive.ski with lift hours, resort type, data_quality provenance flags, and live corridor status.",
+      "annotations": {
+        "title": "List Supported Colorado Ski Resorts",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -56,6 +77,13 @@
     {
       "name": "get_accuracy_receipts",
       "description": "Fetch drive.ski self-graded forecast accuracy receipts (rolling MAE, within-15m hit rate, pending calls, and CDOT radar comparisons).",
+      "annotations": {
+        "title": "Get CDOT Radar Accuracy Receipts",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
       "inputSchema": {
         "type": "object",
         "properties": {}

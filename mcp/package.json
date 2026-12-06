@@ -1,6 +1,7 @@
 {
   "name": "drive-ski-mcp",
   "version": "2.0.0",
+  "mcpName": "ski.drive/drive-ski",
   "description": "Zero-auth MCP server for Drive.Ski Colorado ski corridor telemetry and per-location adaptive departure timing.",
   "type": "module",
   "license": "MIT",
@@ -13,8 +14,12 @@
   "keywords": [
     "mcp",
     "model-context-protocol",
+    "remote-mcp",
     "colorado",
     "ski",
+    "skiing",
+    "breckenridge",
+    "vail",
     "i70",
     "traffic",
     "cdot",

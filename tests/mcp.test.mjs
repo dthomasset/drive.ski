@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -170,6 +171,14 @@ test('stdio MCP server handles initialize, tools/list, and all 4 tools cleanly',
 
     assert.equal(byId[1].result.serverInfo.name, 'drive-ski');
     assert.equal(byId[2].result.tools.length, 4);
+    for (const tool of byId[2].result.tools) {
+      assert.equal(typeof tool.annotations?.title, 'string');
+      assert.ok(tool.annotations.title.length > 0);
+      assert.equal(tool.annotations.readOnlyHint, true);
+      assert.equal(tool.annotations.destructiveHint, false);
+      assert.equal(tool.annotations.idempotentHint, true);
+      assert.equal(tool.annotations.openWorldHint, true);
+    }
 
     // 80302 resolves to Boulder ZIP (9xj5sk) -> picks US-6 Clear Creek
     const depZip = byId[3].result.structuredContent;
@@ -228,4 +237,21 @@ test('Cloudflare Worker Streamable HTTP MCP endpoint handles GET, OPTIONS, POST 
   } finally {
     server.close();
   }
+});
+
+test('Official MCP Registry server.json and .well-known/mcp-registry-auth satisfy schema invariants', () => {
+  const serverJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'server.json'), 'utf8'));
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'mcp', 'package.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'mcp', 'manifest.json'), 'utf8'));
+  const authProof = fs.readFileSync(path.join(ROOT, '.well-known', 'mcp-registry-auth'), 'utf8').trim();
+
+  assert.equal(serverJson.$schema, 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json');
+  assert.equal(serverJson.name, 'ski.drive/drive-ski');
+  assert.equal(pkgJson.mcpName, serverJson.name);
+  assert.equal(serverJson.version, manifest.serverInfo.version);
+  assert.ok(serverJson.title.length > 0 && serverJson.title.length <= 100);
+  assert.ok(serverJson.description.length > 0 && serverJson.description.length <= 100);
+  assert.equal(serverJson.websiteUrl, 'https://drive.ski');
+  assert.deepEqual(serverJson.remotes, [{ type: 'streamable-http', url: 'https://drive.ski/mcp' }]);
+  assert.match(authProof, /^v=MCPv1; k=ed25519; p=[A-Za-z0-9+/=]{43,44}$/);
 });
