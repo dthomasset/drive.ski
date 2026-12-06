@@ -8,6 +8,25 @@
  */
 
 import { decodeGeohash, encodeGeohash, haversineKm, isValidGeohash } from './geohash.js';
+import {
+  STORM_SPREAD_THRESHOLD_S,
+  computeAsymmetricUncertaintyBands,
+  computeGoldenWindows,
+  formatHeroBounds,
+  isVolatileRange,
+  resolveDefaultActiveHour,
+  resolveReliabilityTier,
+} from './uncertainty.js';
+
+export {
+  STORM_SPREAD_THRESHOLD_S,
+  computeAsymmetricUncertaintyBands,
+  computeGoldenWindows,
+  formatHeroBounds,
+  isVolatileRange,
+  resolveDefaultActiveHour,
+  resolveReliabilityTier,
+};
 
 const RAW_HUBS = [
   { id: 'denver', label: 'Denver', short: 'Denver', lat: 39.7392, lon: -104.9903 },
@@ -59,7 +78,6 @@ const METERS_TO_MILES = 1 / 1609.344;
 const PLACE_EXACT_KM = 5.5;
 const PLACE_NEAR_KM = 16.0;
 
-export const STORM_SPREAD_THRESHOLD_S = 1200;
 export const STALE_FEED_THRESHOLD_S = 1200;
 
 export function formatDurationHuman(seconds) {
@@ -338,23 +356,11 @@ function normalizeAttr(raw) {
   return clean.t > 0 || clean.w > 0 || clean.l > 0 ? clean : null;
 }
 
-export function resolveReliabilityTier(rel, confidence = 50) {
-  if (typeof rel === 'string') {
-    const s = rel.trim().toLowerCase();
-    if (s === 'high' || s === 'low') return s;
-    if (s === 'moderate' || s === 'mod' || s === 'mid' || s === 'medium') return 'moderate';
-  }
-  const cf = Number.isFinite(confidence) ? confidence : 50;
-  return cf >= 70 ? 'high' : cf >= 45 ? 'moderate' : 'low';
-}
-
-export function isVolatileRange(pt) {
-  return Boolean(pt && !pt.past && Number.isFinite(pt.loS) && Number.isFinite(pt.hiS) && pt.hiS - pt.loS > STORM_SPREAD_THRESHOLD_S);
-}
-
 export function formatHeroDuration(pt) {
   if (!pt) return '--';
-  return isVolatileRange(pt) ? `~${formatDurationHuman(pt.loS)} - ${formatDurationHuman(pt.hiS)}` : (pt.durationHuman || formatDurationHuman(pt.durationS));
+  const base = pt.durationHuman || formatDurationHuman(pt.durationS);
+  const bounds = formatHeroBounds(pt);
+  return bounds ? `${base} ${bounds}` : base;
 }
 
 export function formatFreshClock(localTime) {
@@ -847,6 +853,19 @@ export function buildTripViewModel({ resortFeed, feeders = null, geohash = DEFAU
   const confTier = confPct >= 70 ? 'high' : confPct >= 45 ? 'mid' : 'low';
   const alert = pickAlertSummary(resortFeed, dir, dayMeta.key === 'today');
   const prov = resortFeed.resort.data_provenance || {};
+  const hourly = computeAsymmetricUncertaintyBands(solved.hourly || [], {
+    confidencePct: confPct,
+    dataQuality: prov.data_quality || 'high',
+    horizonDays: dayMeta?.horizonDays ?? 0,
+  });
+  const goldenWindows = solved.pastWindow
+    ? []
+    : computeGoldenWindows(hourly, {
+        dir,
+        liftOpen: resortFeed.resort.lift_open,
+        liftClose: resortFeed.resort.lift_close,
+        hasEveningTown: Boolean(resortFeed.resort.has_evening_town),
+      });
 
   return {
     origin,
@@ -869,6 +888,8 @@ export function buildTripViewModel({ resortFeed, feeders = null, geohash = DEFAU
     generatedAtUtc: resortFeed.generated_at_utc || '',
     localTime: resortFeed.local_time || '',
     ...solved,
+    hourly,
+    goldenWindows,
     confidenceTier: confTier,
     alertHeadline: alert.headline,
     alertTone: alert.tone,

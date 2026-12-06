@@ -7,13 +7,13 @@
  * forward from Now.
  */
 
-import { isVolatileRange } from './view_model.js';
+import { computeAsymmetricUncertaintyBands } from './uncertainty.js';
 
 const MIN_FREE_FLOW_S = 1800;
 const Y_MIN_FREE_FLOW_RATIO = 0.72;
 const Y_MIN_SPAN_S = 3600;
 const Y_SPAN_FREE_FLOW_RATIO = 0.85;
-const Y_TOP_PAD_S = 300;
+const Y_TOP_PAD_S = 420;
 
 function esc(str) {
   return String(str ?? '')
@@ -90,11 +90,18 @@ function groupContiguousObserved(pts) {
   return runs;
 }
 
-function groupContiguousVolatile(pts) {
+function buildBandPolygon(topPts, botPts, yTop, yBot) {
+  const topD = buildSmoothCurvePath(topPts, yTop, yBot);
+  const botRev = botPts.slice().reverse();
+  const botD = buildSmoothCurvePath(botRev, yTop, yBot).replace(/^M\s+/, 'L ');
+  return `${topD} ${botD} Z`;
+}
+
+function buildAsymmetricBandMarkup(pts, yTop, yBot) {
   const runs = [];
   let cur = [];
   for (const p of pts) {
-    if (p.volatile && p.loY !== null && p.hiY !== null) {
+    if (p.s2HiY !== null && p.s2LoY !== null && !p.closed) {
       cur.push(p);
     } else if (cur.length > 0) {
       runs.push(cur);
@@ -102,28 +109,31 @@ function groupContiguousVolatile(pts) {
     }
   }
   if (cur.length > 0) runs.push(cur);
-  return runs;
-}
 
-function buildUncertaintyRibbonMarkup(pts, yTop, yBot) {
-  const runs = groupContiguousVolatile(pts);
-  if (runs.length === 0) return '';
-  let markup = '';
-  for (const run of runs) {
-    if (run.length >= 2) {
-      const hiPts = run.map((p) => ({ x: p.x, y: p.hiY }));
-      const loPts = run.slice().reverse().map((p) => ({ x: p.x, y: p.loY }));
-      const topD = buildSmoothCurvePath(hiPts, yTop, yBot);
-      const botD = buildSmoothCurvePath(loPts, yTop, yBot).replace(/^M\s+/, 'L ');
-      markup += `<path class="ds-uncertainty-ribbon" d="${topD} ${botD} Z" fill="#b45309" opacity="0.11"/>`;
-    } else {
-      const p = run[0];
-      const top = Math.min(p.hiY, p.loY);
-      const h = Math.max(4, Math.abs(p.loY - p.hiY));
-      markup += `<rect class="ds-uncertainty-ribbon" x="${(p.x - 10).toFixed(1)}" y="${top.toFixed(1)}" width="20.0" height="${h.toFixed(1)}" rx="6" fill="#b45309" opacity="0.12"/>`;
-    }
+  let out = '';
+  for (const active of runs) {
+    if (active.length < 2) continue;
+    const top2 = active.map((p) => ({ x: p.x, y: p.s2HiY }));
+    const bot2 = active.map((p) => ({ x: p.x, y: p.s2LoY }));
+    const topMid = active.map((p) => ({ x: p.x, y: (p.s1HiY + p.s2HiY) / 2 }));
+    const botMid = active.map((p) => ({ x: p.x, y: (p.s1LoY + p.s2LoY) / 2 }));
+    const top1 = active.map((p) => ({ x: p.x, y: p.s1HiY }));
+    const bot1 = active.map((p) => ({ x: p.x, y: p.s1LoY }));
+
+    const outerD = buildBandPolygon(top2, bot2, yTop, yBot);
+    const midD = buildBandPolygon(topMid, botMid, yTop, yBot);
+    const innerD = buildBandPolygon(top1, bot1, yTop, yBot);
+    const hi2Line = buildSmoothCurvePath(top2, yTop, yBot);
+    const lo2Line = buildSmoothCurvePath(bot2, yTop, yBot);
+
+    out +=
+      `<path class="ds-uncertainty-ribbon" d="${outerD}" fill="url(#dsStroke)" opacity="0.09" filter="url(#dsBandBlur)"/>` +
+      `<path d="${midD}" fill="url(#dsStroke)" opacity="0.10"/>` +
+      `<path d="${innerD}" fill="url(#dsStroke)" opacity="0.17"/>` +
+      `<path d="${hi2Line}" fill="none" stroke="url(#dsStroke)" stroke-width="0.75" opacity="0.28" stroke-dasharray="1.5 2.5"/>` +
+      `<path d="${lo2Line}" fill="none" stroke="url(#dsStroke)" stroke-width="0.75" opacity="0.28" stroke-dasharray="1.5 2.5"/>`;
   }
-  return markup;
+  return out;
 }
 
 function formatRefHuman(seconds) {
@@ -134,31 +144,106 @@ function formatRefHuman(seconds) {
   return `${h}h${String(m).padStart(2, '0')}m`;
 }
 
+function formatQuarterHourAria(hr) {
+  const whole = Math.floor(hr);
+  const mins = Math.round((hr - whole) * 60);
+  const h24 = ((whole % 24) + 24) % 24;
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(mins).padStart(2, '0')} ${ampm}`;
+}
+
+function buildGoldenWindowsMarkup({ goldenWindows, pts, padX, W, goldTopY, yBase, peakCoord, nowX }) {
+  if (!Array.isArray(goldenWindows) || goldenWindows.length === 0 || pts.length < 2) {
+    return { markup: '', defs: '', ariaSuffix: '', labelBottomY: 0 };
+  }
+  const firstHr = pts[0].hour;
+  const lastHr = pts[pts.length - 1].hour;
+  const hrSpan = Math.max(1, lastHr - firstHr);
+  const toX = (hr) => padX + Math.max(0, Math.min(1, (hr - firstHr) / hrSpan)) * (W - padX * 2);
+  const goldH = Math.max(0, yBase - goldTopY);
+  if (goldH <= 0) return { markup: '', defs: '', ariaSuffix: '', labelBottomY: 0 };
+
+  const defs =
+    `<linearGradient id="dsGoldenBand" gradientUnits="userSpaceOnUse" x1="0" y1="${goldTopY}" x2="0" y2="${yBase}">` +
+    `<stop offset="0%" stop-color="#eab308" stop-opacity="0.15"/>` +
+    `<stop offset="55%" stop-color="#eab308" stop-opacity="0.10"/>` +
+    `<stop offset="100%" stop-color="#eab308" stop-opacity="0.025"/>` +
+    `</linearGradient>`;
+
+  let inner = '';
+  const ariaParts = [];
+  let labelBottomY = goldTopY;
+  for (let i = 0; i < goldenWindows.length; i += 1) {
+    const w = goldenWindows[i];
+    const x0 = toX(w.startHr);
+    const x1 = toX(w.endHr);
+    const bw = x1 - x0;
+    if (bw < 6) continue;
+
+    ariaParts.push(`${w.label || 'Golden'} window ${formatQuarterHourAria(w.startHr)} to ${formatQuarterHourAria(w.endHr)}`);
+
+    const labelX = Math.max(padX + 18, Math.min(W - padX - 18, (x0 + x1) / 2));
+    const labelY = goldTopY + 12;
+    const hitsPeak = Boolean(peakCoord && Math.abs(labelX - peakCoord.x) < 42 && Math.abs(labelY - peakCoord.y) < 16);
+    const hitsNow = Boolean(nowX !== null && Math.abs(labelX - nowX) < 30 && Math.abs(labelY - 28) < 14);
+    const showLabel = bw >= 34 && !hitsPeak && !hitsNow && Boolean(w.label);
+    if (showLabel) labelBottomY = Math.max(labelBottomY, labelY + 5);
+
+    const flushLeft = x0 <= padX + 1;
+    const flushRight = x1 >= W - padX - 1;
+    const capX0 = x0 + (flushLeft ? 0 : 2);
+    const capX1 = x1 - (flushRight ? 0 : 2);
+
+    inner +=
+      `<g class="ds-golden-window" data-kind="${esc(w.kind || 'golden')}">` +
+      `<rect class="ds-golden-band" x="${x0.toFixed(1)}" y="${goldTopY}" width="${bw.toFixed(1)}" height="${goldH.toFixed(1)}" rx="2" fill="url(#dsGoldenBand)"/>` +
+      `<line class="ds-golden-cap" x1="${capX0.toFixed(1)}" y1="${(goldTopY + 0.75).toFixed(1)}" x2="${capX1.toFixed(1)}" y2="${(goldTopY + 0.75).toFixed(1)}" stroke="#d4a017" stroke-width="1.5" stroke-linecap="round" opacity="0.48"/>` +
+      (showLabel
+        ? `<text class="ds-golden-label" x="${labelX.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" fill="#8a621c" font-size="9" font-weight="600" letter-spacing="0.03em" opacity="0.82">${esc(w.label)}</text>`
+        : '') +
+      `</g>`;
+  }
+
+  if (!inner) return { markup: '', defs: '', ariaSuffix: '', labelBottomY: 0 };
+  return {
+    markup: `<g class="ds-golden-windows">${inner}</g>`,
+    defs,
+    ariaSuffix: `; highlighted ${ariaParts.join(' and ')}`,
+    labelBottomY,
+  };
+}
+
 export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
-  const hourly = vm?.hourly || [];
-  if (hourly.length === 0) {
+  const rawHourly = vm?.hourly || [];
+  if (rawHourly.length === 0) {
     return { svg: '', pts: [], hasObserved: false };
   }
+  const hourly = rawHourly.some((h) => Number.isFinite(h.s2HiS))
+    ? rawHourly
+    : computeAsymmetricUncertaintyBands(rawHourly, {
+        confidencePct: vm?.confidencePct ?? 55,
+        dataQuality: vm?.resort?.dataQuality || 'high',
+        horizonDays: vm?.date?.horizonDays ?? 0,
+      });
 
   const hasObserved = hourly.some((h) => h.past && Number.isFinite(h.actualS));
   const W = 412;
   const H = hasObserved ? 194 : 178;
   const padX = 26;
-  const yTop = hasObserved ? 50 : 36;
+  const yTop = hasObserved ? 50 : 34;
   const yBot = hasObserved ? 158 : 148;
   const yBase = hasObserved ? 176 : 166;
 
   const allDurs = hourly.map((h) => (Number.isFinite(h.curveForecastS) ? h.curveForecastS : h.durationS));
   for (const h of hourly) {
     if (hasObserved && h.past && Number.isFinite(h.actualS)) allDurs.push(h.actualS);
-    if (isVolatileRange(h)) {
-      allDurs.push(h.loS, h.hiS);
+    if (!h.past && Number.isFinite(h.s2LoS) && Number.isFinite(h.s2HiS)) {
+      allDurs.push(h.s2LoS, h.s2HiS);
     }
   }
   const minDur = Math.min(...allDurs);
   const maxDur = Math.max(...allDurs);
-  // Anchor the Y-axis proportionally to free-flow drive time so a 30-45m error on a 2h30m
-  // mountain trip looks proportional (~25-30%) instead of filling the full chart height.
   const freeFlowS = Math.min(
     ...hourly.map((h) => Math.max(MIN_FREE_FLOW_S, h.durationS - Math.max(0, Number(h.delayMin) || 0) * 60)),
   );
@@ -166,45 +251,36 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
   const minProportionalSpan = Math.max(Y_MIN_SPAN_S, freeFlowS * Y_SPAN_FREE_FLOW_RATIO);
   const yMax = Math.max(maxDur + Y_TOP_PAD_S, yMin + minProportionalSpan);
   const span = Math.max(Y_MIN_SPAN_S, yMax - yMin);
+  const toY = (s) => yBot - ((s - yMin) / span) * (yBot - yTop);
 
   const pts = hourly.map((h, i) => {
     const frac = hourly.length > 1 ? i / (hourly.length - 1) : 0.5;
     const x = padX + frac * (W - padX * 2);
     const plotForecastS = Number.isFinite(h.curveForecastS) ? h.curveForecastS : h.durationS;
-    const norm = (plotForecastS - yMin) / span;
-    const y = yBot - norm * (yBot - yTop);
-    const actY =
-      hasObserved && h.past && Number.isFinite(h.actualS)
-        ? yBot - ((h.actualS - yMin) / span) * (yBot - yTop)
-        : null;
-    const volatile = isVolatileRange(h);
-    const loY = volatile ? yBot - ((h.loS - yMin) / span) * (yBot - yTop) : null;
-    const hiY = volatile ? yBot - ((h.hiS - yMin) / span) * (yBot - yTop) : null;
-    return { ...h, plotForecastS, x, y, actY, volatile, loY, hiY, frac };
+    const y = toY(plotForecastS);
+    const actY = hasObserved && h.past && Number.isFinite(h.actualS) ? toY(h.actualS) : null;
+    const hasBand = !h.past && !h.closed && Number.isFinite(h.s2HiS) && Number.isFinite(h.s2LoS);
+    const s1LoY = hasBand ? toY(h.s1LoS) : null;
+    const s1HiY = hasBand ? toY(h.s1HiS) : null;
+    const s2LoY = hasBand ? toY(h.s2LoS) : null;
+    const s2HiY = hasBand ? toY(h.s2HiS) : null;
+    return { ...h, plotForecastS, x, y, actY, s1LoY, s1HiY, s2LoY, s2HiY, frac };
   });
 
-  const ffY = yBot - ((freeFlowS - yMin) / span) * (yBot - yTop);
+  const ffY = toY(freeFlowS);
   const refLineMarkup =
     ffY >= yTop + 14 && ffY <= yBot + 4
-      ? `<g opacity="0.52">` +
+      ? `<g opacity="0.58">` +
         `<line x1="${padX}" y1="${ffY.toFixed(1)}" x2="${W - padX}" y2="${ffY.toFixed(1)}" ` +
-        `stroke="#9ca3af" stroke-width="1" stroke-dasharray="2 3.5"/>` +
-        `<text x="${padX}" y="${Math.min(yBase - 2, ffY + 11).toFixed(1)}" text-anchor="start" fill="#6b7280" ` +
-        `font-size="9" font-weight="500">Free flow ${esc(formatRefHuman(freeFlowS))}</text>` +
+        `stroke="#9ca3af" stroke-width="1" stroke-dasharray="2.5 3.5"/>` +
+        `<text x="${padX}" y="${Math.min(yBase - 2, ffY + 12).toFixed(1)}" text-anchor="start" fill="#6b7280" ` +
+        `font-size="9.5" font-weight="500">Free flow ${esc(formatRefHuman(freeFlowS))}</text>` +
         `</g>`
       : '';
 
   const lineD = buildSmoothCurvePath(pts, yTop, yBot);
-  const areaD = `${lineD} L ${pts[pts.length - 1].x.toFixed(1)} ${yBase} L ${pts[0].x.toFixed(1)} ${yBase} Z`;
-
   const strokeStops = pts
     .map((p) => `<stop offset="${(p.frac * 100).toFixed(1)}%" stop-color="${pointColor(p).stroke}"/>`)
-    .join('');
-  const fillStops = pts
-    .map((p) => {
-      const c = pointColor(p);
-      return `<stop offset="${(p.frac * 100).toFixed(1)}%" stop-color="${c.fill}" stop-opacity="${c.op}"/>`;
-    })
     .join('');
 
   const selPt = activePt ? pts.find((p) => p.hour === activePt.hour) : null;
@@ -212,40 +288,57 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
   const obsPts = pts.filter((p) => p.past && p.actY !== null);
 
   let peakMarkup = '';
+  let peakCoord = null;
   const forecastRange = Math.max(...pts.map((p) => p.plotForecastS)) - Math.min(...pts.map((p) => p.plotForecastS));
   if (forecastRange >= 300 || (hasObserved && maxDur - minDur >= 300)) {
     const futurePts = pts.filter((p) => !p.past);
     let peakPt = pts.reduce((best, p) => (p.plotForecastS > best.plotForecastS ? p : best), pts[0]);
     let px = Math.max(44, Math.min(W - 44, peakPt.x));
-    let py = Math.max(hasObserved ? 35 : 17, peakPt.y - 12);
+    const peakAnchorY = peakPt.s2HiY !== null ? Math.min(peakPt.y, peakPt.s2HiY) : peakPt.y;
+    let py = Math.max(hasObserved ? 35 : 15, peakAnchorY - 8);
 
     if (hasObserved) {
       const obsAboveNearPeak = obsPts.some((o) => Math.abs(o.x - px) < 44 && o.actY < peakPt.y + 10);
       if (obsAboveNearPeak && futurePts.length > 0) {
         peakPt = futurePts.reduce((best, p) => (p.plotForecastS > best.plotForecastS ? p : best), futurePts[0]);
         px = Math.max(44, Math.min(W - 44, peakPt.x + 18));
-        py = Math.max(35, peakPt.y - 12);
+        const futAnchorY = peakPt.s2HiY !== null ? Math.min(peakPt.y, peakPt.s2HiY) : peakPt.y;
+        py = Math.max(35, futAnchorY - 8);
       }
     }
     const peakFill = peakPt.delayMin >= 30 ? '#b91c1c' : '#b45309';
     const peakLabel = peakPt.plotForecastS === peakPt.durationS ? peakPt.durationHuman : formatRefHuman(peakPt.plotForecastS);
-    peakMarkup = `<text x="${px.toFixed(1)}" y="${py.toFixed(1)}" text-anchor="middle" fill="${peakFill}" font-size="11.5" font-weight="600">${esc(peakLabel)}</text>`;
+    peakCoord = { x: px, y: py };
+    peakMarkup = `<text x="${px.toFixed(1)}" y="${py.toFixed(1)}" text-anchor="middle" fill="${peakFill}" font-size="11.5" font-weight="600" paint-order="stroke" stroke="#faf9f6" stroke-width="3" stroke-linejoin="round">${esc(peakLabel)}</text>`;
   }
 
-  const ribbonMarkup = buildUncertaintyRibbonMarkup(pts, yTop, yBot);
-  let defsExtra = '';
+  const firstFutureIdx = hasObserved ? pts.findIndex((p) => !p.past) : -1;
+  const splitX = hasObserved ? (firstFutureIdx >= 0 ? pts[firstFutureIdx].x : W) : null;
+  const showNowDivider = Boolean(hasObserved && firstFutureIdx >= 0 && (!selPt || Math.abs(selPt.x - splitX) > 24));
+  const golden = buildGoldenWindowsMarkup({
+    goldenWindows: vm?.goldenWindows,
+    pts,
+    padX,
+    W,
+    goldTopY: hasObserved ? 24 : 4,
+    yBase,
+    peakCoord,
+    nowX: showNowDivider ? splitX : null,
+  });
+
+  const bandMarkup = buildAsymmetricBandMarkup(pts, yTop, yBot);
+  let defsExtra =
+    `<filter id="dsBandBlur" filterUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}"><feGaussianBlur stdDeviation="4"/></filter>` +
+    golden.defs;
   let bodyMarkup = '';
 
   if (!hasObserved) {
     bodyMarkup =
-      `<path d="${areaD}" fill="url(#dsFill)"/>` +
-      ribbonMarkup +
-      `<path d="${lineD}" fill="none" stroke="url(#dsStroke)" stroke-width="3.5" stroke-linecap="round"/>` +
+      bandMarkup +
+      `<path d="${lineD}" fill="none" stroke="url(#dsStroke)" stroke-width="2.8" stroke-linecap="round"/>` +
       peakMarkup;
   } else {
-    const firstFutureIdx = pts.findIndex((p) => !p.past);
-    const splitX = firstFutureIdx >= 0 ? pts[firstFutureIdx].x : W;
-    defsExtra =
+    defsExtra +=
       `<clipPath id="dsClipPast"><rect x="0" y="0" width="${splitX.toFixed(1)}" height="${H}"/></clipPath>` +
       `<clipPath id="dsClipFuture"><rect x="${splitX.toFixed(1)}" y="0" width="${Math.max(0, W - splitX).toFixed(1)}" height="${H}"/></clipPath>`;
 
@@ -304,17 +397,16 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
         `font-size="10.5" font-weight="600" paint-order="stroke" stroke="#faf9f6" stroke-width="3.5" stroke-linejoin="round">${esc(anchorPt.actualHuman + suffix)}</text>`;
     }
 
-    // 4. Vivid colored forecast from Now forward (plus storm-only uncertainty ribbon when spread > 20m)
+    // 4. Vivid colored forecast + asymmetric Tufte uncertainty bloom from Now forward
     if (firstFutureIdx >= 0) {
       layers +=
         `<g clip-path="url(#dsClipFuture)">` +
-        `<path d="${areaD}" fill="url(#dsFill)"/>` +
-        ribbonMarkup +
-        `<path d="${lineD}" fill="none" stroke="url(#dsStroke)" stroke-width="3.5" stroke-linecap="round"/>` +
+        bandMarkup +
+        `<path d="${lineD}" fill="none" stroke="url(#dsStroke)" stroke-width="2.8" stroke-linecap="round"/>` +
         `</g>`;
 
       // Quiet "Now" divider only when active selector is not already sitting on splitX
-      if (!selPt || Math.abs(selPt.x - splitX) > 24) {
+      if (showNowDivider) {
         layers +=
           `<line x1="${splitX.toFixed(1)}" y1="35" x2="${splitX.toFixed(1)}" y2="${yBase}" ` +
           `stroke="#9ca3af" stroke-width="1" stroke-dasharray="2 3" opacity="0.45"/>` +
@@ -336,7 +428,7 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
   }
 
   let markerMarkup = '';
-  const lineTopY = hasObserved ? 34 : 28;
+  const lineTopY = Math.max(hasObserved ? 34 : 26, golden.labelBottomY ? golden.labelBottomY + 2 : 0);
   if (selPt) {
     if (selIsPastObs) {
       markerMarkup =
@@ -344,24 +436,37 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
         `<circle cx="${selPt.x.toFixed(1)}" cy="${selPt.y.toFixed(1)}" r="5.5" fill="#faf9f6" stroke="${pointColor(selPt).stroke}" stroke-width="2" opacity="0.80"/>` +
         `<circle cx="${selPt.x.toFixed(1)}" cy="${selPt.actY.toFixed(1)}" r="7.5" fill="#334155" stroke="#faf9f6" stroke-width="3"/>`;
     } else {
-      const markerColor = isScrubbed && selPt.delayMin >= 33 ? '#dc2626' : '#0f766e';
+      const markerColor = pointColor(selPt).stroke;
+      let calliperMarkup = '';
+      if (selPt.s2HiY !== null && selPt.s2LoY !== null && Math.abs(selPt.s2LoY - selPt.s2HiY) >= 4) {
+        const cx = selPt.x;
+        calliperMarkup =
+          `<g class="ds-scrub-calliper">` +
+          `<line x1="${cx.toFixed(1)}" y1="${selPt.s2HiY.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${selPt.s2LoY.toFixed(1)}" stroke="${markerColor}" stroke-width="1.35" opacity="0.58"/>` +
+          `<line x1="${(cx - 4.2).toFixed(1)}" y1="${selPt.s2HiY.toFixed(1)}" x2="${(cx + 4.2).toFixed(1)}" y2="${selPt.s2HiY.toFixed(1)}" stroke="${markerColor}" stroke-width="1.35" opacity="0.7"/>` +
+          `<line x1="${(cx - 4.2).toFixed(1)}" y1="${selPt.s2LoY.toFixed(1)}" x2="${(cx + 4.2).toFixed(1)}" y2="${selPt.s2LoY.toFixed(1)}" stroke="${markerColor}" stroke-width="1.35" opacity="0.7"/>` +
+          `<line x1="${cx.toFixed(1)}" y1="${selPt.s1HiY.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${selPt.s1LoY.toFixed(1)}" stroke="${markerColor}" stroke-width="3.6" stroke-linecap="round" opacity="0.38"/>` +
+          `</g>`;
+      }
       markerMarkup =
-        `<line x1="${selPt.x.toFixed(1)}" y1="${lineTopY}" x2="${selPt.x.toFixed(1)}" y2="${yBase}" stroke="${markerColor}" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.6"/>` +
-        `<circle cx="${selPt.x.toFixed(1)}" cy="${selPt.y.toFixed(1)}" r="7.5" fill="${markerColor}" stroke="#faf9f6" stroke-width="3"/>`;
+        `<line x1="${selPt.x.toFixed(1)}" y1="${lineTopY}" x2="${selPt.x.toFixed(1)}" y2="${yBase}" stroke="${markerColor}" stroke-width="1.3" stroke-dasharray="2.5 3" opacity="0.52"/>` +
+        calliperMarkup +
+        `<circle cx="${selPt.x.toFixed(1)}" cy="${selPt.y.toFixed(1)}" r="6.8" fill="${markerColor}" stroke="#faf9f6" stroke-width="2.6"/>`;
     }
   }
 
-  const ariaLabel = hasObserved
-    ? 'Hourly drive time curve with solid observed actuals for earlier departures and forecast curve ahead'
-    : 'Hourly drive time curve';
+  const ariaLabel =
+    (hasObserved
+      ? 'Hourly drive time curve with solid observed actuals for earlier departures and forecast uncertainty ahead'
+      : 'Hourly drive time curve with asymmetric uncertainty band') + golden.ariaSuffix;
 
   const svg =
-    `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${ariaLabel}">` +
+    `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(ariaLabel)}">` +
     `<defs>` +
-    `<linearGradient id="dsFill" x1="0" y1="0" x2="1" y2="0">${fillStops}</linearGradient>` +
-    `<linearGradient id="dsStroke" x1="0" y1="0" x2="1" y2="0">${strokeStops}</linearGradient>` +
+    `<linearGradient id="dsStroke" gradientUnits="userSpaceOnUse" x1="${padX}" y1="0" x2="${W - padX}" y2="0">${strokeStops}</linearGradient>` +
     defsExtra +
     `</defs>` +
+    golden.markup +
     refLineMarkup +
     bodyMarkup +
     markerMarkup +
@@ -381,15 +486,23 @@ export function renderWaveCurve({ host, axis, vm, activePt, isScrubbed, onSelect
   host.innerHTML = svg;
   const selPt = activePt ? pts.find((p) => p.hour === activePt.hour) : null;
 
+  const goldenWins = Array.isArray(vm?.goldenWindows) ? vm.goldenWindows : [];
+
   axis.innerHTML = pts
     .map((p) => {
       const isOn = selPt && p.hour === selPt.hour;
+      const hitGolden = !p.past && !p.closed
+        ? goldenWins.find((w) => p.hour >= w.startHr - 0.15 && p.hour <= w.endHr + 0.15) || null
+        : null;
       const cls = `ds-axis-btn${isOn ? ' ds-axis-btn--on' : ''}${p.past ? ' ds-axis-btn--past' : ''}`;
       let detail = p.durationHuman;
       if (p.past && p.actualHuman) {
         const tag = p.actualState === 'inflight' ? 'en route' : 'actual';
         const fcHuman = p.actualForecastHuman || p.durationHuman;
         detail = `${p.actualHuman} ${tag}, forecast ${fcHuman}`;
+      } else if (hitGolden) {
+        const winLabel = hitGolden.kind === 'early' ? 'early golden window' : hitGolden.kind === 'late' ? 'later golden window' : 'golden window';
+        detail = `${detail}, ${winLabel}`;
       }
       return `<button type="button" class="${cls}" data-hour="${p.hour}" aria-label="Leave at ${esc(p.label)} (${esc(detail)})">${esc(p.shortAxis)}</button>`;
     })

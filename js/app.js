@@ -22,8 +22,9 @@ import {
   buildReceiptsSupplements,
   buildReliabilityMeter,
   buildTripViewModel,
-  formatHeroDuration,
+  formatHeroBounds,
   formatHourParts,
+  resolveDefaultActiveHour,
   resolveDetourNotice,
   resolveFeedFreshness,
   resolveHourAlert,
@@ -72,7 +73,8 @@ const state = {
 
 function buildTripProps(vm, activePt = null) {
   if (!vm) return {};
-  const pt = activePt || (vm.bestHour !== null ? vm.hourly.find((h) => h.hour === vm.bestHour) : vm.hourly[0]) || null;
+  const defHr = resolveDefaultActiveHour(vm);
+  const pt = activePt || (defHr !== null ? vm.hourly.find((h) => h.hour === defHr) : vm.hourly[0]) || null;
   return buildTripEventProps({
     vm,
     activePt: pt,
@@ -252,11 +254,7 @@ function renderHero(vm, activePt) {
   const parts = formatHourParts(displayPt.hour);
   timeEl.innerHTML = `${esc(parts.main)}<span class="ds-ampm">${esc(parts.ampm)}</span>`;
 
-  if (isScrubbed && vm.bestHour !== null && displayPt.hour !== vm.bestHour) {
-    resetBtn.textContent = 'Best';
-    resetBtn.dataset.action = 'best';
-    resetBtn.hidden = false;
-  } else if (isScrubbed && vm.pastWindow) {
+  if (vm.pastWindow) {
     resetBtn.textContent = 'Tomorrow';
     resetBtn.dataset.action = 'tomorrow';
     resetBtn.hidden = false;
@@ -301,10 +299,12 @@ function renderHero(vm, activePt) {
     return;
   }
 
-  const durTxt = formatHeroDuration(displayPt);
+  const baseDur = displayPt.durationHuman || '';
+  const boundsTxt = formatHeroBounds(displayPt);
+  const boundsHtml = boundsTxt ? ` <span class="ds-bounds">${esc(boundsTxt)}</span>` : '';
   const routeTxt = displayPt.routeShort || vm.recommendedRouteShort || vm.resort.corridorId;
   statEl.innerHTML =
-    `<strong>${esc(durTxt)}</strong>` +
+    `<strong>${esc(baseDur)}</strong>${boundsHtml}` +
     `<span>· ${esc(routeTxt)}</span>`;
 
   const detour = resolveDetourNotice(vm, displayPt);
@@ -319,16 +319,14 @@ function renderHero(vm, activePt) {
 }
 
 function renderConfidence(vm, activePt) {
-  const bar = document.getElementById('ds-conf-bar');
-  const txt = document.getElementById('ds-conf-text');
+  const secEl = document.getElementById('ds-meta-section');
+  const obsEl = document.getElementById('ds-obs-text');
   const alertEl = document.getElementById('ds-alert-text');
+  if (!secEl || !obsEl || !alertEl) return;
 
-  const meter = buildReliabilityMeter(vm, activePt);
-  bar.value = meter.value;
-  bar.classList.remove('ds-hairline--mid', 'ds-hairline--low', 'ds-conf-bar--muted');
-  if (meter.barClass) bar.classList.add(meter.barClass);
-  bar.setAttribute('aria-valuetext', meter.text);
-  txt.textContent = meter.text;
+  const isPastView = Boolean((!activePt && vm?.pastWindow) || activePt?.past);
+  const obsText = isPastView ? buildReliabilityMeter(vm, activePt).text : '';
+  obsEl.textContent = obsText;
 
   const hourAlert = resolveHourAlert(vm, activePt);
   alertEl.className = '';
@@ -338,6 +336,7 @@ function renderConfidence(vm, activePt) {
   } else {
     alertEl.textContent = '';
   }
+  secEl.hidden = !obsText && !hourAlert.headline;
 }
 
 function renderWhySheet(vm, activePt) {
@@ -521,7 +520,7 @@ async function renderReceiptsSheet() {
 
 function selectHour(hr) {
   if (!state.vm) return;
-  const next = hr === state.vm.bestHour && !state.vm.pastWindow ? null : hr;
+  const next = hr;
   if (next !== state.selectedHour) {
     state.selectedHour = next;
     renderAll();
@@ -568,7 +567,7 @@ function renderAll() {
     freshEl.classList.toggle('ds-fresh--stale', fresh.isStale);
   }
 
-  const activeHour = state.selectedHour !== null ? state.selectedHour : vm.bestHour;
+  const activeHour = state.selectedHour !== null ? state.selectedHour : resolveDefaultActiveHour(vm);
   const activePt =
     (activeHour !== null ? vm.hourly.find((h) => h.hour === activeHour) : null) ||
     (!vm.pastWindow ? vm.hourly[0] : null);
@@ -790,7 +789,7 @@ function wireControls() {
 
   document.getElementById('ds-why-pop')?.addEventListener('beforetoggle', (e) => {
     if (e.newState === 'open' && state.vm) {
-      const activeHour = state.selectedHour !== null ? state.selectedHour : state.vm.bestHour;
+      const activeHour = state.selectedHour !== null ? state.selectedHour : resolveDefaultActiveHour(state.vm);
       const activePt = activeHour !== null ? state.vm.hourly.find((h) => h.hour === activeHour) : null;
       analytics.track('why_opened', buildTripProps(state.vm, activePt));
     }

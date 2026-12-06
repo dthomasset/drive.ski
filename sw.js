@@ -1,6 +1,6 @@
 /* drive.ski service worker: cache-first static shell, network-first live telemetry */
-const SHELL_CACHE = 'drive-ski-shell-v14';
-const DATA_CACHE = 'drive-ski-data-v14';
+const SHELL_CACHE = 'drive-ski-shell-v16';
+const DATA_CACHE = 'drive-ski-data-v16';
 
 const SHELL_URLS = [
   './',
@@ -16,6 +16,7 @@ const SHELL_URLS = [
   './js/places_search.js',
   './js/sheets/receipts.js',
   './js/sheets/receipts_data.js',
+  './js/uncertainty.js',
   './js/view_model.js',
   './js/why_sheet.js',
   './icons/icon.svg',

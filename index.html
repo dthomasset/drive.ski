@@ -47,7 +47,7 @@
         <section class="ds-hero" aria-live="polite">
           <div class="ds-time-row">
             <div class="ds-time" id="ds-time">--:--</div>
-            <button type="button" class="ds-reset-pill" id="ds-reset-best" hidden>Best</button>
+            <button type="button" class="ds-reset-pill" id="ds-reset-best" hidden>Tomorrow</button>
           </div>
           <div class="ds-stat" id="ds-stat">Loading corridor timing...</div>
           <div class="ds-detour" id="ds-detour" hidden></div>
@@ -58,10 +58,9 @@
           <div class="ds-axis" id="ds-axis"></div>
         </section>
 
-        <section class="ds-conf-section" aria-label="Forecast confidence">
-          <progress class="ds-hairline" id="ds-conf-bar" value="0" max="100" aria-label="Forecast confidence"></progress>
+        <section class="ds-meta-section" id="ds-meta-section" aria-label="Route alerts" hidden>
           <div class="ds-meta-row">
-            <span id="ds-conf-text">Loading...</span>
+            <span id="ds-obs-text"></span>
             <span id="ds-alert-text"></span>
           </div>
         </section>

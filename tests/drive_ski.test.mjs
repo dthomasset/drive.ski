@@ -19,12 +19,16 @@ import {
   buildReceiptsSupplements,
   buildReliabilityMeter,
   buildTripViewModel,
+  computeAsymmetricUncertaintyBands,
+  computeGoldenWindows,
   formatDurationHuman,
+  formatHeroBounds,
   formatHeroDuration,
   formatHourParts,
   hasPrimaryClosureAtHour,
   interpFeeders,
   isVolatileRange,
+  resolveDefaultActiveHour,
   resolveDefaultDate,
   resolveDetourNotice,
   resolveFeedFreshness,
@@ -40,7 +44,7 @@ import {
   formatRoadCondition,
   renderWhySheetContent,
 } from '../js/why_sheet.js';
-import { buildWaveCurveSvg } from '../js/curve.js';
+import { buildWaveCurveSvg, renderWaveCurve } from '../js/curve.js';
 import { renderReceiptsSupplementsHtml } from '../js/app.js';
 import {
   buildErrorHistogramBins,
@@ -1005,19 +1009,47 @@ test('3-state reliability meter, honest coverage, and stale-feed guard avoid fak
   assert.equal(stale2h.text, 'Updated 2h ago');
 });
 
-test('storm uncertainty range in hero and SVG ribbon trigger strictly when spread > 20m', () => {
+test('asymmetric uncertainty bands clamp at free-flow, skew by slope, format clean human bounds, and render Take 1+2 SVG', () => {
   const feeders = makeSyntheticFeeders();
   const denverHash = encodeGeohash(40.0, -104.8, 6);
 
-  // Calm day: spread <= 1200s -> single duration + zero uncertainty ribbon
-  const calmFeed = makeSyntheticResortFeed();
-  const vmCalm = buildTripViewModel({ resortFeed: calmFeed, feeders, geohash: denverHash, dir: 'wb', dateIso: '2026-12-06' });
-  assert.equal(isVolatileRange(vmCalm.hourly[0]), false);
-  assert.equal(formatHeroDuration(vmCalm.hourly[0]), vmCalm.hourly[0].durationHuman);
-  const calmSvg = buildWaveCurveSvg({ vm: vmCalm, activePt: vmCalm.hourly[0], isScrubbed: false });
-  assert.doesNotMatch(calmSvg.svg, /ds-uncertainty-ribbon/);
+  // Free-flow floor invariant: delayMin === 0 -> zero downside uncertainty, upside-only bound
+  const ffBands = computeAsymmetricUncertaintyBands(
+    [
+      { hour: 5, durationS: 6900, delayMin: 0, loS: 6400, hiS: 7440, rel: 'low', confidence: 40, past: false, closed: false },
+      { hour: 6, durationS: 6900, delayMin: 0, loS: 6400, hiS: 7440, rel: 'low', confidence: 40, past: false, closed: false },
+    ],
+    { confidencePct: 40, dataQuality: 'low_unmeasured', horizonDays: 3 },
+  );
+  assert.equal(ffBands[0].s2LoS, 6900);
+  assert.equal(ffBands[0].dnBoundMin, 0);
+  assert.ok(ffBands[0].upBoundMin >= 15);
+  assert.match(formatHeroBounds(ffBands[0]), /^\+\d+m$/);
+  assert.doesNotMatch(formatHeroDuration(ffBands[0]), /stddev|sigma|~/i);
 
-  // Storm day: spread = 1800s (30m > 20m) -> hero range "~lo - hi" + subtle ribbon in SVG
+  // Slope asymmetry: rising congestion skews upside wider; clearing ramp skews downside wider
+  const rampBands = computeAsymmetricUncertaintyBands(
+    [
+      { hour: 5, durationS: 5400, delayMin: 15, loS: 5040, hiS: 5760, rel: 'moderate', confidence: 58, past: false, closed: false },
+      { hour: 6, durationS: 6600, delayMin: 35, loS: 6120, hiS: 7080, rel: 'moderate', confidence: 58, past: false, closed: false },
+      { hour: 7, durationS: 7800, delayMin: 55, loS: 7320, hiS: 8280, rel: 'moderate', confidence: 58, past: false, closed: false },
+      { hour: 8, durationS: 6600, delayMin: 35, loS: 6120, hiS: 7080, rel: 'moderate', confidence: 58, past: false, closed: false },
+      { hour: 9, durationS: 5400, delayMin: 15, loS: 5040, hiS: 5760, rel: 'moderate', confidence: 58, past: false, closed: false },
+    ],
+    { confidencePct: 58, dataQuality: 'high', horizonDays: 1 },
+  );
+  const risingPt = rampBands[1];
+  const clearingPt = rampBands[3];
+  assert.ok(risingPt.upBoundMin > risingPt.dnBoundMin, 'rising ramp must skew upward');
+  assert.ok(clearingPt.dnBoundMin > risingPt.dnBoundMin, 'clearing ramp must widen downward bound');
+  assert.ok(clearingPt.upBoundMin < risingPt.upBoundMin, 'clearing ramp must tighten upward bound');
+  assert.match(formatHeroBounds(risingPt), /^\+\d+m \/ -\d+m$/);
+
+  // Tight calm forecast (< 5m bounds) omits noisy +/- text in hero
+  const tightCalm = formatHeroBounds({ durationS: 5400, upBoundMin: 3, dnBoundMin: 1, past: false, closed: false });
+  assert.equal(tightCalm, '');
+
+  // Storm vs calm reliability scaling & Take 1+2 SVG output (ribbon + scrub calliper + no dsFill)
   const stormFeed = makeSyntheticResortFeed({
     route_days: [
       {
@@ -1032,7 +1064,7 @@ test('storm uncertainty range in hero and SVG ribbon trigger strictly when sprea
             dist_m: 100000,
             hours: [
               { h: 6, m_s: 6900, lo_s: 6600, hi_s: 8400, d_m: 35, st: 'CONGESTED', cl: false, cf: 55, rel: 'moderate', sn: 6.0, tc: -12.0, r: 'heavy snow', past: false },
-              { h: 7, m_s: 7200, lo_s: 6600, hi_s: 8700, d_m: 40, st: 'CONGESTED', cl: false, cf: 50, rel: 'moderate', sn: 7.0, tc: -12.0, r: 'heavy snow', past: false },
+              { h: 7, m_s: 7200, lo_s: 6600, hi_s: 8700, d_m: 40, st: 'CONGESTED', cl: false, cf: 50, rel: 'low', sn: 7.0, tc: -12.0, r: 'heavy snow', past: false },
               { h: 8, m_s: 5400, lo_s: 5100, hi_s: 5700, d_m: 10, st: 'OPEN', cl: false, cf: 78, rel: 'high', sn: 1.0, tc: -10.0, r: 'clearing', past: false },
             ],
           },
@@ -1043,13 +1075,24 @@ test('storm uncertainty range in hero and SVG ribbon trigger strictly when sprea
   });
   const vmStorm = buildTripViewModel({ resortFeed: stormFeed, feeders, geohash: denverHash, dir: 'wb', dateIso: '2026-12-07' });
   const stormPt = vmStorm.hourly[0];
+  const lowRelPeak = vmStorm.hourly[1];
   const calmPt = vmStorm.hourly[2];
   assert.equal(isVolatileRange(stormPt), true);
   assert.equal(isVolatileRange(calmPt), false);
-  assert.match(formatHeroDuration(stormPt), /^~\d+h\d{2}m - \d+h\d{2}m$/);
-  assert.equal(formatHeroDuration(calmPt), calmPt.durationHuman);
+  assert.ok(lowRelPeak.upBoundMin > calmPt.upBoundMin, 'low reliability storm peak must have wider envelope than calm high-reliability hour');
+  assert.match(formatHeroDuration(stormPt), /^\d+h\d{2}m \+\d+m(?: \/ -\d+m)?$/);
   const stormSvg = buildWaveCurveSvg({ vm: vmStorm, activePt: stormPt, isScrubbed: false });
   assert.match(stormSvg.svg, /class="ds-uncertainty-ribbon"/);
+  assert.match(stormSvg.svg, /class="ds-scrub-calliper"/);
+  assert.match(stormSvg.svg, /gradientUnits="userSpaceOnUse"/);
+  assert.match(stormSvg.svg, /filterUnits="userSpaceOnUse"/);
+  assert.doesNotMatch(stormSvg.svg, /id="dsFill"/);
+
+  // Separate bottom reliability progress bar is removed from index.html
+  const htmlSrc = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.equal(htmlSrc.includes('ds-conf-bar'), false);
+  assert.equal(htmlSrc.includes('ds-conf-text'), false);
+  assert.match(htmlSrc, /id="ds-meta-section"/);
 });
 
 test('unified client/server verdicts emit LEAVE_NOW, WAIT, EXPECT_DELAYS (>=30m), and aligned out-of-grid feeder', () => {
@@ -1280,6 +1323,7 @@ test('public repository files contain zero em-dashes, PII, or banned vendor/ML/C
     'styles/app.css',
     'js/analytics.js',
     'js/geohash.js',
+    'js/uncertainty.js',
     'js/view_model.js',
     'js/curve.js',
     'js/places_search.js',
@@ -1314,6 +1358,7 @@ test('public repository files contain zero em-dashes, PII, or banned vendor/ML/C
     'about.html',
     'styles/app.css',
     'js/app.js',
+    'js/uncertainty.js',
     'js/view_model.js',
     'js/curve.js',
     'js/why_sheet.js',
@@ -1330,6 +1375,8 @@ test('public repository files contain zero em-dashes, PII, or banned vendor/ML/C
     /\bHERE\b/,
     /100% · Observed/,
     /% confidence/,
+    /\bstddev\b/i,
+    /\bsigma\b/i,
     /no analytics scripts/i,
     /live highway flow feeds/i,
   ];
@@ -1340,9 +1387,13 @@ test('public repository files contain zero em-dashes, PII, or banned vendor/ML/C
     }
   }
 
-  // Hero stat in app.js must not repeat numeric confidence dot
+  // Hero stat in app.js must not repeat numeric confidence dot or re-introduce the "Best" pill
   const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
   assert.equal(appSrc.includes('ds-conf-dot'), false);
+  assert.equal(appSrc.includes("dataset.action = 'best'"), false);
+  assert.equal(appSrc.includes("textContent = 'Best'"), false);
+  const indexSrc = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.doesNotMatch(indexSrc, /id="ds-reset-best"[^>]*>Best</);
 
   // about.html lists clean-room public sources explicitly
   const aboutSrc = fs.readFileSync(path.join(ROOT, 'about.html'), 'utf8');
@@ -1352,4 +1403,167 @@ test('public repository files contain zero em-dashes, PII, or banned vendor/ML/C
   assert.match(aboutSrc, /OTIS 3-yr Counts/);
   assert.match(aboutSrc, /US Census Places/);
   assert.match(aboutSrc, /OpenStreetMap \/ OSRM Road Baselines/);
+});
+
+test('golden windows balance slope time vs road delay across unimodal, bimodal, closure, and storm regimes', () => {
+  const mkHr = (hour, durMin, delayMin, extra = {}) => ({
+    hour,
+    label: `${hour % 12 || 12}:00 ${hour >= 12 ? 'PM' : 'AM'}`,
+    shortAxis: `${hour % 12 || 12}${hour >= 12 ? 'p' : 'a'}`,
+    durationS: durMin * 60,
+    durationHuman: formatDurationHuman(durMin * 60),
+    delayMin,
+    past: false,
+    closed: false,
+    status: delayMin >= 33 ? 'CONGESTED' : delayMin >= 15 ? 'SLOW' : 'OPEN',
+    ...extra,
+  });
+
+  // 1. Flat clear weekday WB -> single golden window centered on first-chair arrival
+  const flatWb = [5, 6, 7, 8, 9, 10, 11].map((h) => mkHr(h, 95, 3));
+  const flatWins = computeGoldenWindows(flatWb, { dir: 'wb', liftOpen: '08:55', liftClose: '16:00', hasEveningTown: true });
+  assert.equal(flatWins.length, 1);
+  assert.equal(flatWins[0].kind, 'golden');
+  assert.ok(flatWins[0].startHr >= 5.75 && flatWins[0].endHr <= 7.5);
+
+  // 2. Heavy I-70 weekend WB -> bimodal early (first chair) + later (post-rush) separated >= 0.75h
+  const heavyWb = [
+    mkHr(5, 100, 5),
+    mkHr(6, 113, 18),
+    mkHr(7, 137, 42),
+    mkHr(8, 143, 48),
+    mkHr(9, 119, 24),
+    mkHr(10, 104, 9),
+    mkHr(11, 99, 4),
+  ];
+  const heavyWbWins = computeGoldenWindows(heavyWb, { dir: 'wb', liftOpen: '08:55', liftClose: '16:00', hasEveningTown: true });
+  assert.equal(heavyWbWins.length, 2);
+  assert.equal(heavyWbWins[0].kind, 'early');
+  assert.equal(heavyWbWins[1].kind, 'late');
+  assert.ok(heavyWbWins[0].endHr <= 6.25, `Early window should finish ahead of rush: ${JSON.stringify(heavyWbWins[0])}`);
+  assert.ok(heavyWbWins[1].startHr >= 9.25, `Later window should begin after rush clears: ${JSON.stringify(heavyWbWins[1])}`);
+  assert.ok(heavyWbWins[1].startHr - heavyWbWins[0].endHr >= 0.75);
+
+  // 3. Heavy Sunday EB exodus with evening town -> early beat-the-rush + later apres/dinner
+  const heavyEb = [
+    mkHr(12, 105, 10),
+    mkHr(13, 109, 14),
+    mkHr(14, 119, 24),
+    mkHr(15, 143, 48),
+    mkHr(16, 151, 56),
+    mkHr(17, 139, 44),
+    mkHr(18, 113, 18),
+    mkHr(19, 101, 6),
+  ];
+  const heavyEbWins = computeGoldenWindows(heavyEb, { dir: 'eb', liftOpen: '08:55', liftClose: '16:00', hasEveningTown: true });
+  assert.equal(heavyEbWins.length, 2);
+  assert.equal(heavyEbWins[0].kind, 'early');
+  assert.equal(heavyEbWins[1].kind, 'late');
+  assert.ok(heavyEbWins[0].endHr <= 2.25 + 12);
+  assert.ok(heavyEbWins[1].startHr >= 18.0);
+
+  // 4. Winter Park style EB with congested 1p (+38m) -> rejects congested early window, highlights evening clear
+  const congestedEarlyEb = [
+    mkHr(12, 112, 32),
+    mkHr(13, 118, 38),
+    mkHr(14, 131, 51),
+    mkHr(15, 132, 52),
+    mkHr(16, 132, 52),
+    mkHr(17, 120, 40),
+    mkHr(18, 98, 18),
+    mkHr(19, 84, 4),
+  ];
+  const wpEbWins = computeGoldenWindows(congestedEarlyEb, { dir: 'eb', liftOpen: '08:30', liftClose: '16:00', hasEveningTown: true });
+  assert.equal(wpEbWins.length, 1);
+  assert.ok(wpEbWins[0].startHr >= 18.0);
+
+  // 5. Close resort (Eldora 45m) vs far resort (Steamboat 3h30m)
+  const eldoraWb = [5, 6, 7, 8, 9, 10, 11].map((h) => mkHr(h, 45, 0));
+  const eldoraWins = computeGoldenWindows(eldoraWb, { dir: 'wb', liftOpen: '08:30', liftClose: '16:00', hasEveningTown: false });
+  assert.equal(eldoraWins.length, 1);
+  assert.ok(eldoraWins[0].startHr >= 6.25 && eldoraWins[0].endHr <= 7.75);
+
+  const steamboatWb = [
+    mkHr(5, 211, 19),
+    mkHr(6, 216, 24),
+    mkHr(7, 217, 25),
+    mkHr(8, 216, 24),
+    mkHr(9, 213, 21),
+    mkHr(10, 211, 18),
+    mkHr(11, 202, 10),
+  ];
+  const steamboatWins = computeGoldenWindows(steamboatWb, { dir: 'wb', liftOpen: '08:30', liftClose: '16:00', hasEveningTown: true });
+  assert.equal(steamboatWins.length, 1, '3h30m drive must not emit bogus late window with < 2.75h on snow');
+  assert.ok(steamboatWins[0].endHr <= 6.0);
+
+  // 6. All-morning severe storm (>= 33m everywhere) -> 0 golden windows (honesty invariant)
+  const allStorm = [5, 6, 7, 8, 9, 10, 11].map((h) => mkHr(h, 145, 48));
+  assert.deepEqual(computeGoldenWindows(allStorm, { dir: 'wb', liftOpen: '08:55', liftClose: '16:00' }), []);
+
+  // 7. Mid-morning closure splits open islands into early + later windows
+  const closedMid = [5, 6, 7, 8, 9, 10, 11].map((h) =>
+    mkHr(h, 110, h === 7 || h === 8 ? 0 : 12, { closed: h === 7 || h === 8, status: h === 7 || h === 8 ? 'CLOSED' : 'OPEN' }),
+  );
+  const closedWins = computeGoldenWindows(closedMid, { dir: 'wb', liftOpen: '08:55', liftClose: '16:00' });
+  assert.equal(closedWins.length, 2);
+  assert.ok(closedWins[0].endHr <= 6.0 && closedWins[1].startHr >= 9.0);
+
+  // 8. resolveDefaultActiveHour picks inside goldenWindows[0] even if bestHour sits outside, and falls back when empty
+  assert.equal(
+    resolveDefaultActiveHour({ hourly: congestedEarlyEb, bestHour: 16, pastWindow: false, goldenWindows: wpEbWins }),
+    19,
+  );
+  assert.equal(
+    resolveDefaultActiveHour({ hourly: allStorm, bestHour: 6, pastWindow: false, goldenWindows: [] }),
+    6,
+  );
+  assert.equal(
+    resolveDefaultActiveHour({ hourly: flatWb, bestHour: 7, pastWindow: true, goldenWindows: [] }),
+    null,
+  );
+
+  // 9. SVG renders Layer-0 golden bands strictly behind Free flow, uncertainty ribbon, and curve + accessible ARIA
+  const svgOut = buildWaveCurveSvg({
+    vm: { hourly: heavyWb, goldenWindows: heavyWbWins, confidencePct: 60, date: { horizonDays: 2 }, resort: { dataQuality: 'high' } },
+    activePt: heavyWb[0],
+    isScrubbed: false,
+  });
+  const goldenIdx = svgOut.svg.indexOf('class="ds-golden-windows"');
+  const freeFlowIdx = svgOut.svg.indexOf('Free flow');
+  const ribbonIdx = svgOut.svg.indexOf('class="ds-uncertainty-ribbon"');
+  assert.ok(goldenIdx > 0 && freeFlowIdx > goldenIdx && ribbonIdx > goldenIdx, 'Golden bands must render strictly at Layer 0');
+  assert.match(svgOut.svg, /id="dsGoldenBand"/);
+  assert.match(svgOut.svg, /data-kind="early"/);
+  assert.match(svgOut.svg, /data-kind="late"/);
+  assert.match(svgOut.svg, /Early window .* and Later window /);
+
+  // Axis render marks golden hours with accessible text and class
+  const mockHost = { innerHTML: '' };
+  const mockAxis = { innerHTML: '', querySelectorAll: () => [] };
+  renderWaveCurve({
+    host: mockHost,
+    axis: mockAxis,
+    vm: { hourly: heavyWb, goldenWindows: heavyWbWins, confidencePct: 60, date: { horizonDays: 2 }, resort: { dataQuality: 'high' } },
+    activePt: heavyWb[2],
+    isScrubbed: true,
+    onSelectHour: () => {},
+  });
+  assert.match(mockAxis.innerHTML, /early golden window/);
+  assert.match(mockAxis.innerHTML, /later golden window/);
+
+  // Observed mode places golden band below Observed/Forecast micro-key (y="24")
+  const obsHourly = heavyWb.map((h) => ({
+    ...h,
+    past: h.hour <= 7,
+    actualS: h.hour <= 7 ? h.durationS : null,
+    actualHuman: h.hour <= 7 ? h.durationHuman : null,
+    actualState: h.hour <= 7 ? 'settled' : null,
+  }));
+  const obsWins = computeGoldenWindows(obsHourly, { dir: 'wb', liftOpen: '08:55', liftClose: '16:00' });
+  const obsSvg = buildWaveCurveSvg({
+    vm: { hourly: obsHourly, goldenWindows: obsWins, confidencePct: 75, date: { horizonDays: 0 }, resort: { dataQuality: 'high' } },
+    activePt: obsHourly[5],
+    isScrubbed: false,
+  });
+  assert.match(obsSvg.svg, /class="ds-golden-band"[^>]*y="24"/);
 });
