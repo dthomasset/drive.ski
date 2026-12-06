@@ -68,6 +68,7 @@ html, body {
   text-decoration: none;
 }
 .ds-top-meta { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ds-fresh--stale { color: var(--amber); font-weight: 600; }
 .ds-quiet-btn {
   appearance: none;
   border: 0;
@@ -178,12 +179,6 @@ html, body {
   gap: 8px;
 }
 .ds-stat strong { color: var(--ink); font-weight: 700; }
-.ds-conf-dot { display: inline-flex; align-items: center; gap: 5px; color: var(--green); font-weight: 600; }
-.ds-conf-dot::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--emerald); }
-.ds-conf-dot--mid { color: var(--amber); }
-.ds-conf-dot--mid::before { background: #f59e0b; }
-.ds-conf-dot--low { color: var(--red); }
-.ds-conf-dot--low::before { background: #dc2626; }
 
 .ds-detour {
   margin-top: 6px;
@@ -254,6 +249,10 @@ html, body {
 .ds-hairline::-moz-progress-bar { background: var(--green); border-radius: 99px; }
 .ds-hairline--mid::-moz-progress-bar { background: #d97706; }
 .ds-hairline--low::-moz-progress-bar { background: var(--red); }
+.ds-conf-bar--muted { background: #e5e7eb; }
+.ds-conf-bar--muted::-webkit-progress-bar { background: #e5e7eb; }
+.ds-conf-bar--muted::-webkit-progress-value { background: #9ca3af; }
+.ds-conf-bar--muted::-moz-progress-bar { background: #9ca3af; }
 
 .ds-meta-row {
   display: flex;
@@ -384,6 +383,17 @@ html, body {
 .ds-pill--warn { background: #fef7ec; border-color: #f3d4a3; color: var(--amber); }
 .ds-pill--red { background: #fef2f2; border-color: #fecaca; color: var(--red); }
 
+.ds-attr-list { display: flex; flex-direction: column; gap: 5px; }
+.ds-attr-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.ds-attr-row strong { color: var(--ink); font-weight: 600; white-space: nowrap; }
+
 .ds-routes { display: flex; flex-direction: column; gap: 10px; }
 .ds-route-item { display: flex; flex-direction: column; gap: 4px; }
 .ds-route-top { display: flex; justify-content: space-between; gap: 8px; font-size: 13.5px; }
@@ -431,6 +441,18 @@ html, body {
 .ds-rc-title-line { display: flex; align-items: baseline; gap: 6px; }
 .ds-rc-tap { font-size: 16px; font-weight: 700; letter-spacing: -0.015em; }
 .ds-rc-picker { padding-bottom: 2px; }
+.ds-rc-horizons { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.ds-rc-horizon-pill {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ds-rc-horizon-lbl { font-size: 11px; font-weight: 600; color: var(--muted); }
+.ds-rc-horizon-val { font-size: 12.5px; font-weight: 700; color: var(--ink); }
 .ds-rc-plot { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 12px 12px 10px; }
 .ds-rc-plot svg { width: 100%; height: auto; display: block; }
 .ds-rc-sum { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; color: var(--muted); margin-top: 8px; padding: 0 2px; }

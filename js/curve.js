@@ -7,6 +7,8 @@
  * forward from Now.
  */
 
+import { isVolatileRange } from './view_model.js';
+
 const MIN_FREE_FLOW_S = 1800;
 const Y_MIN_FREE_FLOW_RATIO = 0.72;
 const Y_MIN_SPAN_S = 3600;
@@ -88,6 +90,42 @@ function groupContiguousObserved(pts) {
   return runs;
 }
 
+function groupContiguousVolatile(pts) {
+  const runs = [];
+  let cur = [];
+  for (const p of pts) {
+    if (p.volatile && p.loY !== null && p.hiY !== null) {
+      cur.push(p);
+    } else if (cur.length > 0) {
+      runs.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length > 0) runs.push(cur);
+  return runs;
+}
+
+function buildUncertaintyRibbonMarkup(pts, yTop, yBot) {
+  const runs = groupContiguousVolatile(pts);
+  if (runs.length === 0) return '';
+  let markup = '';
+  for (const run of runs) {
+    if (run.length >= 2) {
+      const hiPts = run.map((p) => ({ x: p.x, y: p.hiY }));
+      const loPts = run.slice().reverse().map((p) => ({ x: p.x, y: p.loY }));
+      const topD = buildSmoothCurvePath(hiPts, yTop, yBot);
+      const botD = buildSmoothCurvePath(loPts, yTop, yBot).replace(/^M\s+/, 'L ');
+      markup += `<path class="ds-uncertainty-ribbon" d="${topD} ${botD} Z" fill="#b45309" opacity="0.11"/>`;
+    } else {
+      const p = run[0];
+      const top = Math.min(p.hiY, p.loY);
+      const h = Math.max(4, Math.abs(p.loY - p.hiY));
+      markup += `<rect class="ds-uncertainty-ribbon" x="${(p.x - 10).toFixed(1)}" y="${top.toFixed(1)}" width="20.0" height="${h.toFixed(1)}" rx="6" fill="#b45309" opacity="0.12"/>`;
+    }
+  }
+  return markup;
+}
+
 function formatRefHuman(seconds) {
   const mins = Math.max(1, Math.round(seconds / 60));
   if (mins < 60) return `${mins}m`;
@@ -110,10 +148,11 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
   const yBot = hasObserved ? 158 : 148;
   const yBase = hasObserved ? 176 : 166;
 
-  const allDurs = hourly.map((h) => h.durationS);
-  if (hasObserved) {
-    for (const h of hourly) {
-      if (h.past && Number.isFinite(h.actualS)) allDurs.push(h.actualS);
+  const allDurs = hourly.map((h) => (Number.isFinite(h.curveForecastS) ? h.curveForecastS : h.durationS));
+  for (const h of hourly) {
+    if (hasObserved && h.past && Number.isFinite(h.actualS)) allDurs.push(h.actualS);
+    if (isVolatileRange(h)) {
+      allDurs.push(h.loS, h.hiS);
     }
   }
   const minDur = Math.min(...allDurs);
@@ -131,13 +170,17 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
   const pts = hourly.map((h, i) => {
     const frac = hourly.length > 1 ? i / (hourly.length - 1) : 0.5;
     const x = padX + frac * (W - padX * 2);
-    const norm = (h.durationS - yMin) / span;
+    const plotForecastS = Number.isFinite(h.curveForecastS) ? h.curveForecastS : h.durationS;
+    const norm = (plotForecastS - yMin) / span;
     const y = yBot - norm * (yBot - yTop);
     const actY =
       hasObserved && h.past && Number.isFinite(h.actualS)
         ? yBot - ((h.actualS - yMin) / span) * (yBot - yTop)
         : null;
-    return { ...h, x, y, actY, frac };
+    const volatile = isVolatileRange(h);
+    const loY = volatile ? yBot - ((h.loS - yMin) / span) * (yBot - yTop) : null;
+    const hiY = volatile ? yBot - ((h.hiS - yMin) / span) * (yBot - yTop) : null;
+    return { ...h, plotForecastS, x, y, actY, volatile, loY, hiY, frac };
   });
 
   const ffY = yBot - ((freeFlowS - yMin) / span) * (yBot - yTop);
@@ -169,31 +212,34 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
   const obsPts = pts.filter((p) => p.past && p.actY !== null);
 
   let peakMarkup = '';
-  const forecastRange = Math.max(...pts.map((p) => p.durationS)) - Math.min(...pts.map((p) => p.durationS));
+  const forecastRange = Math.max(...pts.map((p) => p.plotForecastS)) - Math.min(...pts.map((p) => p.plotForecastS));
   if (forecastRange >= 300 || (hasObserved && maxDur - minDur >= 300)) {
     const futurePts = pts.filter((p) => !p.past);
-    let peakPt = pts.reduce((best, p) => (p.durationS > best.durationS ? p : best), pts[0]);
+    let peakPt = pts.reduce((best, p) => (p.plotForecastS > best.plotForecastS ? p : best), pts[0]);
     let px = Math.max(44, Math.min(W - 44, peakPt.x));
     let py = Math.max(hasObserved ? 35 : 17, peakPt.y - 12);
 
     if (hasObserved) {
       const obsAboveNearPeak = obsPts.some((o) => Math.abs(o.x - px) < 44 && o.actY < peakPt.y + 10);
       if (obsAboveNearPeak && futurePts.length > 0) {
-        peakPt = futurePts.reduce((best, p) => (p.durationS > best.durationS ? p : best), futurePts[0]);
+        peakPt = futurePts.reduce((best, p) => (p.plotForecastS > best.plotForecastS ? p : best), futurePts[0]);
         px = Math.max(44, Math.min(W - 44, peakPt.x + 18));
         py = Math.max(35, peakPt.y - 12);
       }
     }
     const peakFill = peakPt.delayMin >= 30 ? '#b91c1c' : '#b45309';
-    peakMarkup = `<text x="${px.toFixed(1)}" y="${py.toFixed(1)}" text-anchor="middle" fill="${peakFill}" font-size="11.5" font-weight="600">${esc(peakPt.durationHuman)}</text>`;
+    const peakLabel = peakPt.plotForecastS === peakPt.durationS ? peakPt.durationHuman : formatRefHuman(peakPt.plotForecastS);
+    peakMarkup = `<text x="${px.toFixed(1)}" y="${py.toFixed(1)}" text-anchor="middle" fill="${peakFill}" font-size="11.5" font-weight="600">${esc(peakLabel)}</text>`;
   }
 
+  const ribbonMarkup = buildUncertaintyRibbonMarkup(pts, yTop, yBot);
   let defsExtra = '';
   let bodyMarkup = '';
 
   if (!hasObserved) {
     bodyMarkup =
       `<path d="${areaD}" fill="url(#dsFill)"/>` +
+      ribbonMarkup +
       `<path d="${lineD}" fill="none" stroke="url(#dsStroke)" stroke-width="3.5" stroke-linecap="round"/>` +
       peakMarkup;
   } else {
@@ -258,11 +304,12 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
         `font-size="10.5" font-weight="600" paint-order="stroke" stroke="#faf9f6" stroke-width="3.5" stroke-linejoin="round">${esc(anchorPt.actualHuman + suffix)}</text>`;
     }
 
-    // 4. Vivid colored forecast from Now forward
+    // 4. Vivid colored forecast from Now forward (plus storm-only uncertainty ribbon when spread > 20m)
     if (firstFutureIdx >= 0) {
       layers +=
         `<g clip-path="url(#dsClipFuture)">` +
         `<path d="${areaD}" fill="url(#dsFill)"/>` +
+        ribbonMarkup +
         `<path d="${lineD}" fill="none" stroke="url(#dsStroke)" stroke-width="3.5" stroke-linecap="round"/>` +
         `</g>`;
 
@@ -341,7 +388,8 @@ export function renderWaveCurve({ host, axis, vm, activePt, isScrubbed, onSelect
       let detail = p.durationHuman;
       if (p.past && p.actualHuman) {
         const tag = p.actualState === 'inflight' ? 'en route' : 'actual';
-        detail = `${p.actualHuman} ${tag}, forecast ${p.durationHuman}`;
+        const fcHuman = p.actualForecastHuman || p.durationHuman;
+        detail = `${p.actualHuman} ${tag}, forecast ${fcHuman}`;
       }
       return `<button type="button" class="${cls}" data-hour="${p.hour}" aria-label="Leave at ${esc(p.label)} (${esc(detail)})">${esc(p.shortAxis)}</button>`;
     })

@@ -53,10 +53,14 @@ const STRATEGY_LABELS = {
   apres_dinner_wait: 'Apres dinner wait',
 };
 
-const OUTER_ROAD_SPEED_MPS = 24.6;
+const OUTER_ROAD_SPEED_MPS = 20.1168;
+const OUTER_ROAD_CIRCUITY = 1.28;
 const METERS_TO_MILES = 1 / 1609.344;
 const PLACE_EXACT_KM = 5.5;
 const PLACE_NEAR_KM = 16.0;
+
+export const STORM_SPREAD_THRESHOLD_S = 1200;
+export const STALE_FEED_THRESHOLD_S = 1200;
 
 export function formatDurationHuman(seconds) {
   if (!Number.isFinite(seconds) || seconds <= 0) return '--';
@@ -124,8 +128,8 @@ export function interpFeeders(feeders, lat, lon) {
   const clampedLat = Math.max(b.lat_min, Math.min(b.lat_max, lat));
   const clampedLon = Math.max(b.lon_min, Math.min(b.lon_max, lon));
   const outKm = haversineKm(lat, lon, clampedLat, clampedLon);
-  const extraS = outKm > 0.5 ? Math.round((outKm * 1.18 * 1000) / OUTER_ROAD_SPEED_MPS) : 0;
-  const extraM = outKm > 0.5 ? Math.round(outKm * 1.18 * 1000) : 0;
+  const extraS = outKm > 0.5 ? Math.round((outKm * OUTER_ROAD_CIRCUITY * 1000) / OUTER_ROAD_SPEED_MPS) : 0;
+  const extraM = outKm > 0.5 ? Math.round(outKm * OUTER_ROAD_CIRCUITY * 1000) : 0;
 
   const rf = Math.max(0, Math.min(rows - 1.0001, (clampedLat - b.lat_min) / step));
   const cf = Math.max(0, Math.min(cols - 1.0001, (clampedLon - b.lon_min) / step));
@@ -327,7 +331,136 @@ function selectSkiDayWindow(hourly, { dir, liftOpen, liftClose, hasEveningTown, 
   return { best, pastWindow: false, options };
 }
 
-function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta) {
+function normalizeAttr(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const pick = (a, b) => (Number.isFinite(Number(a ?? b)) ? Math.max(0, Number(a ?? b)) : 0);
+  const clean = { t: pick(raw.t, raw.traffic), w: pick(raw.w, raw.weather), l: pick(raw.l, raw.live) };
+  return clean.t > 0 || clean.w > 0 || clean.l > 0 ? clean : null;
+}
+
+export function resolveReliabilityTier(rel, confidence = 50) {
+  if (typeof rel === 'string') {
+    const s = rel.trim().toLowerCase();
+    if (s === 'high' || s === 'low') return s;
+    if (s === 'moderate' || s === 'mod' || s === 'mid' || s === 'medium') return 'moderate';
+  }
+  const cf = Number.isFinite(confidence) ? confidence : 50;
+  return cf >= 70 ? 'high' : cf >= 45 ? 'moderate' : 'low';
+}
+
+export function isVolatileRange(pt) {
+  return Boolean(pt && !pt.past && Number.isFinite(pt.loS) && Number.isFinite(pt.hiS) && pt.hiS - pt.loS > STORM_SPREAD_THRESHOLD_S);
+}
+
+export function formatHeroDuration(pt) {
+  if (!pt) return '--';
+  return isVolatileRange(pt) ? `~${formatDurationHuman(pt.loS)} - ${formatDurationHuman(pt.hiS)}` : (pt.durationHuman || formatDurationHuman(pt.durationS));
+}
+
+export function formatFreshClock(localTime) {
+  const m = String(localTime || '').match(/(\d{2}):(\d{2})/);
+  if (!m) return 'Live';
+  const h24 = Number(m[1]);
+  return `${h24 % 12 === 0 ? 12 : h24 % 12}:${m[2]} ${h24 >= 12 ? 'PM' : 'AM'}`;
+}
+
+export function resolveFeedFreshness({ generatedAtUtc, localTime, nowMs = Date.now() }) {
+  const genMs = generatedAtUtc ? Date.parse(generatedAtUtc) : NaN;
+  if (!Number.isFinite(genMs)) return { text: formatFreshClock(localTime), isStale: false, ageS: null };
+  const ageS = Math.max(0, Math.floor((nowMs - genMs) / 1000));
+  if (ageS <= STALE_FEED_THRESHOLD_S) return { text: formatFreshClock(localTime), isStale: false, ageS };
+  const text = ageS >= 3600 ? `Updated ${Math.max(1, Math.round(ageS / 3600))}h ago` : `Updated ${Math.max(20, Math.round(ageS / 60))}m ago`;
+  return { text, isStale: true, ageS };
+}
+
+export function buildReliabilityMeter(vm, activePt) {
+  if ((!activePt && vm?.pastWindow) || activePt?.past) {
+    const obsPt = activePt || [...(vm?.hourly || [])].reverse().find((h) => h.past && (Number.isFinite(h.actualS) || h.actualClosed)) || null;
+    if (obsPt && (Number.isFinite(obsPt.actualS) || obsPt.actualClosed)) {
+      const cov = Number.isFinite(obsPt.actualCovPct) ? Math.max(0, Math.min(100, Math.round(obsPt.actualCovPct))) : 85;
+      const isInflight = obsPt.actualState === 'inflight';
+      const barClass = cov < 50 ? 'ds-hairline--low' : cov < 80 ? 'ds-hairline--mid' : '';
+      return { value: cov, barClass, text: isInflight ? `Measured ${cov}% · en route` : `Measured ${cov}% of route`, state: isInflight ? 'inflight' : 'observed' };
+    }
+    return { value: 0, barClass: 'ds-conf-bar--muted', text: 'Window passed · unmeasured', state: 'unmeasured' };
+  }
+  const tier = resolveReliabilityTier(activePt?.rel, activePt?.confidence ?? vm?.confidencePct);
+  if (tier === 'high') return { value: 90, barClass: '', text: 'High reliability', state: 'high' };
+  if (tier === 'moderate') return { value: 58, barClass: 'ds-hairline--mid', text: 'Moderate reliability', state: 'moderate' };
+  return { value: 28, barClass: 'ds-hairline--low', text: 'Low reliability', state: 'low' };
+}
+
+function cleanLine(text) {
+  return String(text ?? '').replace(/\u2014/g, ' - ').replace(/\u2013/g, '-').trim();
+}
+
+function summarizeHorizon(rows, label, key) {
+  const valid = rows.filter((r) => Number.isFinite(r?.error_min));
+  if (valid.length === 0) return null;
+  const hits = valid.filter((r) => Math.abs(Number(r.error_min)) <= 15).length;
+  const maeMin = Math.round(valid.reduce((s, r) => s + Math.abs(Number(r.error_min)), 0) / valid.length);
+  return { key, label, count: valid.length, within15Pct: Math.round((hits / valid.length) * 100), maeMin };
+}
+
+function readHorizon(obj, label, key) {
+  const count = Number(obj?.count ?? obj?.n ?? obj?.graded_count ?? 0);
+  if (!obj || !Number.isFinite(count) || count <= 0) return null;
+  const w15 = obj.within_15m_pct ?? obj.hit_within_15m_pct;
+  return { key, label, count, within15Pct: Number.isFinite(w15) ? Math.round(w15) : null, maeMin: Number.isFinite(obj.mae_min) ? Math.round(obj.mae_min) : null };
+}
+
+export function buildReceiptsSupplements(receipts) {
+  if (!receipts || typeof receipts !== 'object') return { horizons: [], closureNotice: null, dailySummaries: [] };
+
+  const hs = receipts.horizon_summary;
+  const graded = Array.isArray(receipts.graded_receipts) ? receipts.graded_receipts : [];
+  const horizons = (hs && typeof hs === 'object'
+    ? [readHorizon(hs.night_before || hs.d1_eve || hs.d1_1800, 'Night-before', 'night_before'), readHorizon(hs.morning_of || hs.d0_am || hs.d0_0500, 'Morning-of', 'morning_of')]
+    : [summarizeHorizon(graded.filter((g) => /^(d1|night)/i.test(String(g?.freeze_tag || ''))), 'Night-before', 'night_before'), summarizeHorizon(graded.filter((g) => /^(d0|morning)/i.test(String(g?.freeze_tag || ''))), 'Morning-of', 'morning_of')]
+  ).filter(Boolean);
+
+  let closureNotice = null;
+  const cs = receipts.closure_scorecard;
+  const slots = Number(cs?.quarantined_closure_slots ?? cs?.closure_events ?? cs?.closure_slots ?? 0);
+  if (Number.isFinite(slots) && slots > 0) {
+    const rawHits = cs.closure_hits ?? cs.hits;
+    const unit = slots === 1 ? 'closure window' : 'closure windows';
+    closureNotice = Number.isFinite(rawHits)
+      ? `Closures graded separately: caught ${Math.round(rawHits)} of ${slots} highway ${unit}.`
+      : `Closures graded separately: ${slots} highway ${unit} excluded from normal drive-time averages.`;
+  }
+
+  const dailySummaries = [];
+  for (const item of Array.isArray(receipts.daily_summaries) ? receipts.daily_summaries.slice(0, 4) : []) {
+    if (typeof item === 'string' && item.trim()) {
+      dailySummaries.push({ title: '', sentence: cleanLine(item) });
+    } else if (item && typeof item === 'object') {
+      const title = cleanLine(item.label || item.day_label || item.date_label || item.date || item.target_date || '');
+      let sentence = item.summary ? cleanLine(item.summary) : '';
+      if (!sentence) {
+        const called = item.predicted_human || item.called_human || formatDurationHuman(item.predicted_s);
+        const drove = item.actual_human || item.drove_human || formatDurationHuman(item.actual_s);
+        if (called !== '--' && drove !== '--') {
+          const err = Number(item.error_min);
+          const dTxt = Number.isFinite(err) ? (err === 0 ? ' (on target)' : ` (${err > 0 ? `+${Math.round(err)}m` : `-${Math.abs(Math.round(err))}m`})`) : '';
+          sentence = `Called ${called}, drove ${drove}${dTxt}`;
+        }
+      }
+      if (sentence) dailySummaries.push({ title, sentence });
+    }
+  }
+
+  return { horizons, closureNotice, dailySummaries };
+}
+
+function resolveTodayNowHour(routeDay, hourly, localTime) {
+  if (Number.isFinite(routeDay?.now_hour)) return Number(routeDay.now_hour);
+  const m = String(localTime || '').match(/^(\d{4}-\d{2}-\d{2})\s+(\d{1,2}):(\d{2})/);
+  if (m && (!routeDay?.date || m[1] === routeDay.date)) return Number(m[2]);
+  return hourly.some((e) => e.past) ? (hourly.find((e) => !e.past)?.hour ?? null) : null;
+}
+
+function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta, localTime = '') {
   const dirRoutes = routeDay?.[dir];
   if (!dirRoutes || !feederMap) return null;
   const gwIds = Object.keys(dirRoutes);
@@ -355,6 +488,8 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta) {
         status: row.st || 'OPEN',
         closed: Boolean(row.cl),
         confidence: row.cf ?? 50,
+        rel: typeof row.rel === 'string' ? row.rel : null,
+        attr: normalizeAttr(row.attr),
         snowMmH: row.sn ?? 0,
         tempC: Number.isFinite(row.tc) ? row.tc : null,
         reason: row.r || '',
@@ -362,6 +497,7 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta) {
         actualS,
         actualState: row.act_st === 'settled' || row.act_st === 'inflight' ? row.act_st : null,
         actualCovPct: Number.isFinite(row.act_cov) ? Math.round(row.act_cov) : null,
+        actualMeanMph: Number.isFinite(row.act_mph) ? Math.round(row.act_mph) : null,
         actualClosed: Boolean(row.act_cl),
       });
     }
@@ -392,11 +528,16 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta) {
     }
     const actualS = obsCand && Number.isFinite(obsCand.actualS) ? obsCand.actualS : null;
     const actualClosed = Boolean(obsCand?.actualClosed && actualS === null);
+    const actualGateway = obsCand ? obsCand.gateway : null;
     const actualMatchesWin = Boolean(obsCand && obsCand.gateway === win.gateway);
     const compareToObs = Boolean(obsCand && !obsCand.closed);
     const actualForecastS = compareToObs ? obsCand.totalS : win.totalS;
     const actualForecastHuman = compareToObs ? obsCand.durationHuman : win.durationHuman;
     const actualForecastRoute = compareToObs ? obsCand.routeShort : win.routeShort;
+    const curveForecastS =
+      win.past && actualS !== null && obsCand && Number.isFinite(obsCand.totalS)
+        ? obsCand.totalS
+        : win.totalS;
 
     return {
       hour: hr,
@@ -404,6 +545,7 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta) {
       shortAxis: parts.short,
       durationS: win.totalS,
       durationHuman: win.durationHuman,
+      curveForecastS,
       delayMin: win.delayMin,
       loS: win.loS,
       hiS: win.hiS,
@@ -416,6 +558,8 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta) {
       closed: win.closed,
       status: win.status,
       confidence: win.confidence,
+      rel: win.rel,
+      attr: win.attr,
       snowMmH: win.snowMmH,
       tempC: win.tempC,
       reason: win.reason,
@@ -424,6 +568,9 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta) {
       actualHuman: actualS !== null ? formatDurationHuman(actualS) : null,
       actualState: actualS !== null ? (obsCand?.actualState || 'settled') : null,
       actualCovPct: obsCand?.actualCovPct ?? null,
+      actualMeanMph: obsCand?.actualMeanMph ?? null,
+      actualReason: obsCand ? obsCand.reason : '',
+      actualGateway,
       actualRoute: obsCand ? obsCand.routeShort : null,
       actualMatchesWin,
       actualForecastS: actualS !== null ? actualForecastS : null,
@@ -444,10 +591,26 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta) {
     isToday,
   });
 
+  const nowHour = isToday ? resolveTodayNowHour(routeDay, hourly, localTime) : null;
   let verdict = 'GO';
-  if (pastWindow || !best) verdict = 'WINDOW_PASSED';
-  else if (best.closed) verdict = 'DONT_GO';
-  else if (best.delayMin >= 25) verdict = 'EXPECT_DELAYS';
+  if (pastWindow || !best) {
+    verdict = 'WINDOW_PASSED';
+  } else if (best.closed) {
+    verdict = 'DONT_GO';
+  } else {
+    const nowEntry = isToday && Number.isFinite(nowHour)
+      ? hourly.find((e) => e.hour === nowHour) || null
+      : null;
+    if (isToday && nowEntry && best.hour > nowHour && nowEntry.delayMin - best.delayMin >= 15) {
+      verdict = 'WAIT';
+    } else if (best.delayMin >= 30) {
+      verdict = 'EXPECT_DELAYS';
+    } else if (isToday && Number.isFinite(nowHour) && best.hour === nowHour) {
+      verdict = 'LEAVE_NOW';
+    } else {
+      verdict = 'GO';
+    }
+  }
 
   const ref = best || hourly[0];
   return {
@@ -488,6 +651,7 @@ function solveFallbackFromHubSummary(resortFeed, dayMeta, dir, hubId) {
       shortAxis: parts.short,
       durationS: pt.duration_s,
       durationHuman: pt.duration_human || formatDurationHuman(pt.duration_s),
+      curveForecastS: pt.duration_s,
       delayMin: pt.delay_min ?? 0,
       loS: pt.lo_s ?? pt.duration_s,
       hiS: pt.hi_s ?? pt.duration_s,
@@ -496,6 +660,8 @@ function solveFallbackFromHubSummary(resortFeed, dayMeta, dir, hubId) {
       closed: pt.status === 'CLOSED',
       status: pt.status || 'OPEN',
       confidence: summary?.confidence_pct ?? 50,
+      rel: typeof pt.rel === 'string' ? pt.rel : null,
+      attr: normalizeAttr(pt.attr),
       snowMmH: pt.snow_mm_h ?? 0,
       tempC: Number.isFinite(pt.temp_c) ? pt.temp_c : null,
       reason: pt.reason || '',
@@ -504,6 +670,9 @@ function solveFallbackFromHubSummary(resortFeed, dayMeta, dir, hubId) {
       actualHuman: null,
       actualState: null,
       actualCovPct: null,
+      actualMeanMph: null,
+      actualReason: '',
+      actualGateway: null,
       actualRoute: null,
       actualMatchesWin: false,
       actualForecastS: null,
@@ -548,7 +717,13 @@ export function resolveDefaultDate(resortFeed, dir = 'wb', geohash = DEFAULT_HUB
 
   if (feeders && Array.isArray(resortFeed?.route_days) && resortFeed.route_days[0]) {
     const fMap = interpFeeders(feeders, origin.lat, origin.lon);
-    const solved = solveAdaptiveRouteDay(resortFeed.route_days[0], dir, fMap, resortFeed.resort);
+    const solved = solveAdaptiveRouteDay(
+      resortFeed.route_days[0],
+      dir,
+      fMap,
+      resortFeed.resort,
+      resortFeed.local_time || '',
+    );
     if (solved?.pastWindow && days[1]) return days[1].date;
     return days[0].date;
   }
@@ -663,7 +838,9 @@ export function buildTripViewModel({ resortFeed, feeders = null, geohash = DEFAU
   const feederMap = feeders ? interpFeeders(feeders, origin.lat, origin.lon) : null;
 
   const solved =
-    (routeDay && feederMap ? solveAdaptiveRouteDay(routeDay, dir, feederMap, resortFeed.resort) : null) ||
+    (routeDay && feederMap
+      ? solveAdaptiveRouteDay(routeDay, dir, feederMap, resortFeed.resort, resortFeed.local_time || '')
+      : null) ||
     solveFallbackFromHubSummary(resortFeed, dayMeta, dir, origin.hubId);
 
   const confPct = solved.confidencePct;
@@ -689,6 +866,7 @@ export function buildTripViewModel({ resortFeed, feeders = null, geohash = DEFAU
     date: dayMeta,
     dayOptions,
     dir,
+    generatedAtUtc: resortFeed.generated_at_utc || '',
     localTime: resortFeed.local_time || '',
     ...solved,
     confidenceTier: confTier,

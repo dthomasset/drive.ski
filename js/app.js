@@ -19,9 +19,13 @@ import {
 import {
   CANONICAL_HUBS,
   DEFAULT_HUB_GEOHASH,
+  buildReceiptsSupplements,
+  buildReliabilityMeter,
   buildTripViewModel,
+  formatHeroDuration,
   formatHourParts,
   resolveDetourNotice,
+  resolveFeedFreshness,
   resolveHourAlert,
 } from './view_model.js';
 import { attachCurveScrub, renderWaveCurve } from './curve.js';
@@ -179,15 +183,6 @@ async function ensureReceiptsFeed() {
   return state.receipts;
 }
 
-function formatFreshClock(localTime) {
-  const m = String(localTime || '').match(/(\d{2}):(\d{2})/);
-  if (!m) return 'Live';
-  const h24 = Number(m[1]);
-  const ampm = h24 >= 12 ? 'PM' : 'AM';
-  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-  return `${h12}:${m[2]} ${ampm}`;
-}
-
 function syncBrowserUrl(vm) {
   const shortPath = buildShortPath({
     resort: state.resort,
@@ -306,21 +301,11 @@ function renderHero(vm, activePt) {
     return;
   }
 
-  const ptConf = Math.round(displayPt.confidence ?? vm.confidencePct);
-  const ptTier = ptConf >= 70 ? 'high' : ptConf >= 45 ? 'mid' : 'low';
-  const dotCls =
-    ptTier === 'low'
-      ? 'ds-conf-dot ds-conf-dot--low'
-      : ptTier === 'mid'
-        ? 'ds-conf-dot ds-conf-dot--mid'
-        : 'ds-conf-dot';
-
+  const durTxt = formatHeroDuration(displayPt);
   const routeTxt = displayPt.routeShort || vm.recommendedRouteShort || vm.resort.corridorId;
   statEl.innerHTML =
-    `<strong>${esc(displayPt.durationHuman)}</strong>` +
-    `<span>· ${esc(routeTxt)}</span>` +
-    `<span>·</span>` +
-    `<span class="${dotCls}">${ptConf}%</span>`;
+    `<strong>${esc(durTxt)}</strong>` +
+    `<span>· ${esc(routeTxt)}</span>`;
 
   const detour = resolveDetourNotice(vm, displayPt);
   if (detourEl && detour) {
@@ -338,40 +323,12 @@ function renderConfidence(vm, activePt) {
   const txt = document.getElementById('ds-conf-text');
   const alertEl = document.getElementById('ds-alert-text');
 
-  const isPassedAll = Boolean(!activePt && vm.pastWindow);
-  const isPastHour = Boolean(activePt?.past);
-
-  if (isPassedAll || isPastHour) {
-    const isInflight = activePt?.actualState === 'inflight';
-    const hasObserved = isPassedAll
-      ? Boolean(vm.hasObservedActuals)
-      : Boolean(Number.isFinite(activePt?.actualS) || activePt?.actualClosed);
-
-    bar.classList.remove('ds-hairline--mid', 'ds-hairline--low');
-    if (isInflight) {
-      const hasCov = Number.isFinite(activePt.actualCovPct);
-      const covPct = hasCov ? Math.round(activePt.actualCovPct) : 0;
-      bar.value = covPct;
-      if (hasCov && covPct < 80) bar.classList.add('ds-hairline--mid');
-      txt.textContent = 'Observed · en route';
-    } else if (hasObserved) {
-      bar.value = 100;
-      txt.textContent = '100% · Observed';
-    } else {
-      bar.value = 0;
-      txt.textContent = 'Window passed';
-    }
-  } else {
-    const confPct = Math.round(activePt?.confidence ?? vm.confidencePct);
-    const confTier = confPct >= 70 ? 'high' : confPct >= 45 ? 'mid' : 'low';
-
-    bar.value = confPct;
-    bar.classList.remove('ds-hairline--mid', 'ds-hairline--low');
-    if (confTier === 'mid') bar.classList.add('ds-hairline--mid');
-    if (confTier === 'low') bar.classList.add('ds-hairline--low');
-
-    txt.textContent = `${confPct}% confidence`;
-  }
+  const meter = buildReliabilityMeter(vm, activePt);
+  bar.value = meter.value;
+  bar.classList.remove('ds-hairline--mid', 'ds-hairline--low', 'ds-conf-bar--muted');
+  if (meter.barClass) bar.classList.add(meter.barClass);
+  bar.setAttribute('aria-valuetext', meter.text);
+  txt.textContent = meter.text;
 
   const hourAlert = resolveHourAlert(vm, activePt);
   alertEl.className = '';
@@ -477,6 +434,49 @@ function renderPickers(vm) {
   }
 }
 
+export function renderReceiptsSupplementsHtml(receipts) {
+  const { horizons, closureNotice, dailySummaries } = buildReceiptsSupplements(receipts);
+
+  const horizonHtml =
+    horizons.length > 0
+      ? `<div class="ds-rc-horizons">` +
+        horizons
+          .map((h) => {
+            const parts = [];
+            if (Number.isFinite(h.within15Pct)) parts.push(`${h.within15Pct}% within 15m`);
+            if (Number.isFinite(h.maeMin)) parts.push(`±${h.maeMin}m`);
+            return (
+              `<div class="ds-rc-horizon-pill">` +
+              `<span class="ds-rc-horizon-lbl">${esc(h.label)}</span>` +
+              `<strong class="ds-rc-horizon-val">${esc(parts.join(' · ') || `${h.count} graded`)}</strong>` +
+              `</div>`
+            );
+          })
+          .join('') +
+        `</div>`
+      : '';
+
+  const closureHtml = closureNotice
+    ? `<div class="ds-note-box ds-rc-closure">${esc(closureNotice)}</div>`
+    : '';
+
+  const dailyHtml =
+    dailySummaries.length > 0
+      ? `<div>` +
+        `<div class="ds-sec-lbl"><span>Daily Summary</span></div>` +
+        dailySummaries
+          .map((d) =>
+            `<div class="ds-rc-row ds-rc-daily-row">` +
+            `<div class="ds-rc-left">${d.title ? `<strong>${esc(d.title)}</strong>` : ''}<span>${esc(d.sentence)}</span></div>` +
+            `</div>`,
+          )
+          .join('') +
+        `</div>`
+      : '';
+
+  return { horizonHtml, closureHtml, dailyHtml };
+}
+
 async function renderReceiptsSheet() {
   const body = document.getElementById('ds-receipts-body');
   if (!body) return;
@@ -502,6 +502,21 @@ async function renderReceiptsSheet() {
       renderReceiptsSheet();
     },
   });
+
+  const { horizonHtml, closureHtml, dailyHtml } = renderReceiptsSupplementsHtml(receipts);
+  const plotWrap = body.querySelector('.ds-rc-plot')?.parentElement;
+  if (horizonHtml && plotWrap) {
+    plotWrap.insertAdjacentHTML('beforebegin', horizonHtml);
+  } else if (horizonHtml) {
+    body.insertAdjacentHTML('afterbegin', horizonHtml);
+  }
+  const foot = body.querySelector('.ds-why-foot');
+  const tailHtml = `${closureHtml}${dailyHtml}`;
+  if (tailHtml && foot) {
+    foot.insertAdjacentHTML('beforebegin', tailHtml);
+  } else if (tailHtml) {
+    body.insertAdjacentHTML('beforeend', tailHtml);
+  }
 }
 
 function selectHour(hr) {
@@ -544,7 +559,14 @@ function renderAll() {
   state.date = vm.date.date;
 
   const freshEl = document.getElementById('ds-fresh');
-  if (freshEl) freshEl.textContent = formatFreshClock(vm.localTime);
+  if (freshEl) {
+    const fresh = resolveFeedFreshness({
+      generatedAtUtc: vm.generatedAtUtc,
+      localTime: vm.localTime,
+    });
+    freshEl.textContent = fresh.text;
+    freshEl.classList.toggle('ds-fresh--stale', fresh.isStale);
+  }
 
   const activeHour = state.selectedHour !== null ? state.selectedHour : vm.bestHour;
   const activePt =
@@ -849,4 +871,6 @@ async function init() {
   }
 }
 
-init();
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  init();
+}

@@ -16,19 +16,32 @@ import {
   parseRouteUrl,
 } from '../js/geohash.js';
 import {
+  buildReceiptsSupplements,
+  buildReliabilityMeter,
   buildTripViewModel,
   formatDurationHuman,
+  formatHeroDuration,
   formatHourParts,
   hasPrimaryClosureAtHour,
   interpFeeders,
+  isVolatileRange,
   resolveDefaultDate,
   resolveDetourNotice,
+  resolveFeedFreshness,
   resolveHourAlert,
   shortRouteLabel,
 } from '../js/view_model.js';
 import { looksLikeStreetQuery, searchLocalPlaces } from '../js/places_search.js';
-import { buildCorridorSegments, extractRoadPills } from '../js/why_sheet.js';
+import {
+  buildAttributionLines,
+  buildCorridorSegments,
+  buildPastMissExplanation,
+  extractRoadPills,
+  formatRoadCondition,
+  renderWhySheetContent,
+} from '../js/why_sheet.js';
 import { buildWaveCurveSvg } from '../js/curve.js';
+import { renderReceiptsSupplementsHtml } from '../js/app.js';
 import {
   buildErrorHistogramBins,
   clusterDotObservations,
@@ -440,9 +453,10 @@ test('why_sheet slices live I-70 zones cleanly to resort exit and ranks warnings
   );
   assert.match(pills[0].text, /^Winter Storm Warning/);
   assert.ok(pills.some((p) => p.text === 'Closure near MP 225'));
-  assert.ok(pills.some((p) => /Traction Law Code 15/.test(p.text)));
-  assert.ok(pills.some((p) => p.text === 'CMV Chain Law'));
+  assert.ok(pills.some((p) => p.text === 'AWD/4WD or winter tires required (MP 241-259)'));
+  assert.ok(pills.some((p) => p.text === 'Commercial chain law active'));
   assert.ok(pills.some((p) => /°F/.test(p.text)));
+  assert.equal(pills.some((p) => /Code 15|\bCMV\b/i.test(p.text)), false);
 
   // At 5 PM open hour, expired morning warning & morning closure pill are suppressed
   const pmPills = extractRoadPills(
@@ -684,7 +698,7 @@ test('why_sheet builds route-aware ribbons for US-6, I-70, US-285, US-24, CO-119
     { hour: 11, gateway: 'g_us6_golden', route: 'US-6 Clear Creek', routeShort: 'US-6', closed: false, candidates: [{ route: 'I-70 Floyd Hill', routeShort: 'I-70', closed: true }] },
   );
   assert.equal(us6Pills.some((p) => /Closure near MP 251/.test(p.text)), false);
-  assert.ok(us6Pills.some((p) => /Traction Law Code 15/.test(p.text)));
+  assert.ok(us6Pills.some((p) => p.text === 'AWD/4WD or winter tires required (MP 225-243)'));
 });
 
 test('observed actuals resolve door-to-door per geohash and render Option 3 solid reality + forecast ghost', () => {
@@ -746,10 +760,14 @@ test('observed actuals resolve door-to-door per geohash and render Option 3 soli
   assert.equal(h7.routeShort, 'US-285');
   assert.equal(h7.actualS, i70FeederS + 6200);
   assert.equal(h7.actualState, 'inflight');
+  assert.equal(h7.actualGateway, 'g_i70_morrison');
   assert.equal(h7.actualRoute, 'I-70');
   assert.equal(h7.actualMatchesWin, false);
   assert.equal(h7.actualForecastRoute, 'US-285');
   assert.equal(h7.actualDeltaMin, null);
+  // Same-route pairing: curveForecastS pairs on observed I-70 gateway on past 7a, while upcoming 8a keeps winning US-285 detour duration
+  assert.equal(h7.curveForecastS, i70FeederS + 9000);
+  assert.equal(h8.curveForecastS, h8.durationS);
   assert.equal(h6.actualMatchesWin, true);
   // Detour pill suppressed when inspecting observed past hour 7a, active on upcoming 8a
   assert.equal(resolveDetourNotice(vm, h7), null);
@@ -792,6 +810,50 @@ test('observed actuals resolve door-to-door per geohash and render Option 3 soli
   assert.match(plainRes.svg, /height="178"/);
   assert.doesNotMatch(plainRes.svg, /dsClipPast/);
   assert.doesNotMatch(plainRes.svg, />Observed</);
+
+  // Boulder user: US-6 wins overall, yet past observed actual is on g_i70_morrison -> curveForecastS pairs on I-70 (NOT US-6) on past hours,
+  // while preserving faster US-6 on upcoming hours
+  const us6VsI70Feed = makeSyntheticResortFeed({
+    route_days: [
+      {
+        date: '2026-12-06',
+        day_label: 'Sun Dec 06',
+        horizon_days: 0,
+        day_kind: 'weekend',
+        is_holiday: false,
+        wb: {
+          g_us6_golden: {
+            route: 'US-6 Clear Creek',
+            dist_m: 98000,
+            hours: [
+              { h: 6, m_s: 5200, lo_s: 4900, hi_s: 5500, d_m: 12, st: 'OPEN', cl: false, cf: 82, sn: 1, tc: -8, r: 'light snow', past: true },
+              { h: 7, m_s: 5300, lo_s: 5000, hi_s: 5600, d_m: 14, st: 'OPEN', cl: false, cf: 82, sn: 1, tc: -8, r: 'light snow', past: false },
+            ],
+          },
+          g_i70_morrison: {
+            route: 'I-70 Floyd Hill',
+            dist_m: 100000,
+            hours: [
+              { h: 6, m_s: 5600, lo_s: 5300, hi_s: 6000, d_m: 22, st: 'SLOW', cl: false, cf: 86, sn: 1, tc: -8, r: 'floyd hill', past: true, act_s: 5500, act_st: 'settled', act_cov: 77 },
+              { h: 7, m_s: 5700, lo_s: 5400, hi_s: 6100, d_m: 24, st: 'SLOW', cl: false, cf: 86, sn: 1, tc: -8, r: 'floyd hill', past: false },
+            ],
+          },
+        },
+        eb: {},
+      },
+    ],
+  });
+  const boulderHash = encodeGeohash(40.0, -105.3, 6);
+  const vmBoulderObs = buildTripViewModel({ resortFeed: us6VsI70Feed, feeders, geohash: boulderHash, dir: 'wb', dateIso: '2026-12-06' });
+  const bFeeders = interpFeeders(feeders, vmBoulderObs.origin.lat, vmBoulderObs.origin.lon);
+  const b6 = vmBoulderObs.hourly.find((h) => h.hour === 6);
+  const b7 = vmBoulderObs.hourly.find((h) => h.hour === 7);
+  assert.equal(b6.routeShort, 'US-6');
+  assert.equal(b6.actualGateway, 'g_i70_morrison');
+  assert.equal(b6.curveForecastS, bFeeders.g_i70_morrison.feederS + 5600);
+  assert.notEqual(b6.curveForecastS, b6.durationS);
+  assert.equal(b7.routeShort, 'US-6');
+  assert.equal(b7.curveForecastS, b7.durationS);
 });
 
 test('receipts sheet globs observations within 10m on Today and switches to 5m Scale B histogram at volume', () => {
@@ -839,7 +901,344 @@ test('receipts sheet globs observations within 10m on Today and switches to 5m S
   assert.equal(vmMonth.within15Count, 2);
 });
 
-test('public repository files contain zero em-dashes, PII, or banned vendor names', () => {
+test('3-state reliability meter, honest coverage, and stale-feed guard avoid fake precision', () => {
+  // Upcoming hours: explicit rel and numeric cf fallback map to 3 crisp states with zero % confidence
+  const highM = buildReliabilityMeter({ confidencePct: 93 }, { past: false, rel: 'high', confidence: 93 });
+  assert.equal(highM.text, 'High reliability');
+  assert.equal(highM.barClass, '');
+  assert.doesNotMatch(highM.text, /%/);
+
+  const modM = buildReliabilityMeter({ confidencePct: 55 }, { past: false, rel: 'moderate', confidence: 55 });
+  assert.equal(modM.text, 'Moderate reliability');
+  assert.equal(modM.barClass, 'ds-hairline--mid');
+
+  const lowM = buildReliabilityMeter({ confidencePct: 30 }, { past: false, confidence: 30 });
+  assert.equal(lowM.text, 'Low reliability');
+  assert.equal(lowM.barClass, 'ds-hairline--low');
+
+  // Past observed: Breck 77% measured must set bar.value = 77 (NEVER 100% Observed!)
+  const breckObs = buildReliabilityMeter(
+    { pastWindow: false, hourly: [] },
+    { past: true, actualS: 5400, actualCovPct: 77, actualState: 'settled' },
+  );
+  assert.equal(breckObs.value, 77);
+  assert.equal(breckObs.text, 'Measured 77% of route');
+  assert.equal(breckObs.barClass, 'ds-hairline--mid');
+
+  const inflightObs = buildReliabilityMeter(
+    { pastWindow: false, hourly: [] },
+    { past: true, actualS: 6000, actualCovPct: 82, actualState: 'inflight' },
+  );
+  assert.equal(inflightObs.value, 82);
+  assert.equal(inflightObs.text, 'Measured 82% · en route');
+  assert.equal(inflightObs.barClass, '');
+
+  // Past unmeasured corridor (Eldora/WP/Steamboat): bar.value = 0, muted gray class, honest text
+  const unmeasuredPast = buildReliabilityMeter(
+    { pastWindow: true, hasObservedActuals: false, hourly: [{ past: true, actualS: null, actualClosed: false }] },
+    null,
+  );
+  assert.equal(unmeasuredPast.value, 0);
+  assert.equal(unmeasuredPast.barClass, 'ds-conf-bar--muted');
+  assert.equal(unmeasuredPast.text, 'Window passed · unmeasured');
+
+  const unmeasuredHour = buildReliabilityMeter(
+    { pastWindow: false, hasObservedActuals: false, hourly: [] },
+    { past: true, actualS: null, actualClosed: false },
+  );
+  assert.equal(unmeasuredHour.value, 0);
+  assert.equal(unmeasuredHour.barClass, 'ds-conf-bar--muted');
+  assert.equal(unmeasuredHour.text, 'Window passed · unmeasured');
+
+  // Stale-feed guard: > 20 min (1200s) triggers amber stale state; <= 20 min stays normal clock
+  const baseUtc = '2026-12-06T20:00:00Z';
+  const fresh15m = resolveFeedFreshness({
+    generatedAtUtc: baseUtc,
+    localTime: '2026-12-06 13:00 MST',
+    nowMs: Date.parse(baseUtc) + 15 * 60 * 1000,
+  });
+  assert.equal(fresh15m.isStale, false);
+  assert.equal(fresh15m.text, '1:00 PM');
+
+  const stale35m = resolveFeedFreshness({
+    generatedAtUtc: baseUtc,
+    localTime: '2026-12-06 13:00 MST',
+    nowMs: Date.parse(baseUtc) + 35 * 60 * 1000,
+  });
+  assert.equal(stale35m.isStale, true);
+  assert.equal(stale35m.text, 'Updated 35m ago');
+
+  const stale2h = resolveFeedFreshness({
+    generatedAtUtc: baseUtc,
+    localTime: '2026-12-06 13:00 MST',
+    nowMs: Date.parse(baseUtc) + 2 * 3600 * 1000,
+  });
+  assert.equal(stale2h.isStale, true);
+  assert.equal(stale2h.text, 'Updated 2h ago');
+});
+
+test('storm uncertainty range in hero and SVG ribbon trigger strictly when spread > 20m', () => {
+  const feeders = makeSyntheticFeeders();
+  const denverHash = encodeGeohash(40.0, -104.8, 6);
+
+  // Calm day: spread <= 1200s -> single duration + zero uncertainty ribbon
+  const calmFeed = makeSyntheticResortFeed();
+  const vmCalm = buildTripViewModel({ resortFeed: calmFeed, feeders, geohash: denverHash, dir: 'wb', dateIso: '2026-12-06' });
+  assert.equal(isVolatileRange(vmCalm.hourly[0]), false);
+  assert.equal(formatHeroDuration(vmCalm.hourly[0]), vmCalm.hourly[0].durationHuman);
+  const calmSvg = buildWaveCurveSvg({ vm: vmCalm, activePt: vmCalm.hourly[0], isScrubbed: false });
+  assert.doesNotMatch(calmSvg.svg, /ds-uncertainty-ribbon/);
+
+  // Storm day: spread = 1800s (30m > 20m) -> hero range "~lo - hi" + subtle ribbon in SVG
+  const stormFeed = makeSyntheticResortFeed({
+    route_days: [
+      {
+        date: '2026-12-07',
+        day_label: 'Mon Dec 07',
+        horizon_days: 1,
+        day_kind: 'weekday',
+        is_holiday: false,
+        wb: {
+          g_i70_morrison: {
+            route: 'I-70 Floyd Hill',
+            dist_m: 100000,
+            hours: [
+              { h: 6, m_s: 6900, lo_s: 6600, hi_s: 8400, d_m: 35, st: 'CONGESTED', cl: false, cf: 55, rel: 'moderate', sn: 6.0, tc: -12.0, r: 'heavy snow', past: false },
+              { h: 7, m_s: 7200, lo_s: 6600, hi_s: 8700, d_m: 40, st: 'CONGESTED', cl: false, cf: 50, rel: 'moderate', sn: 7.0, tc: -12.0, r: 'heavy snow', past: false },
+              { h: 8, m_s: 5400, lo_s: 5100, hi_s: 5700, d_m: 10, st: 'OPEN', cl: false, cf: 78, rel: 'high', sn: 1.0, tc: -10.0, r: 'clearing', past: false },
+            ],
+          },
+        },
+        eb: {},
+      },
+    ],
+  });
+  const vmStorm = buildTripViewModel({ resortFeed: stormFeed, feeders, geohash: denverHash, dir: 'wb', dateIso: '2026-12-07' });
+  const stormPt = vmStorm.hourly[0];
+  const calmPt = vmStorm.hourly[2];
+  assert.equal(isVolatileRange(stormPt), true);
+  assert.equal(isVolatileRange(calmPt), false);
+  assert.match(formatHeroDuration(stormPt), /^~\d+h\d{2}m - \d+h\d{2}m$/);
+  assert.equal(formatHeroDuration(calmPt), calmPt.durationHuman);
+  const stormSvg = buildWaveCurveSvg({ vm: vmStorm, activePt: stormPt, isScrubbed: false });
+  assert.match(stormSvg.svg, /class="ds-uncertainty-ribbon"/);
+});
+
+test('unified client/server verdicts emit LEAVE_NOW, WAIT, EXPECT_DELAYS (>=30m), and aligned out-of-grid feeder', () => {
+  const feeders = makeSyntheticFeeders();
+  const denverHash = encodeGeohash(40.0, -104.8, 6);
+
+  // Today at 6 AM: 6 AM is best (delay 10m < 30m) -> LEAVE_NOW
+  const leaveNowFeed = makeSyntheticResortFeed({
+    route_days: [
+      {
+        date: '2026-12-06',
+        day_label: 'Sun Dec 06',
+        horizon_days: 0,
+        day_kind: 'weekend',
+        is_holiday: false,
+        wb: {
+          g_i70_morrison: {
+            route: 'I-70 Floyd Hill',
+            dist_m: 100000,
+            hours: [
+              { h: 5, m_s: 4800, lo_s: 4500, hi_s: 5100, d_m: 5, st: 'OPEN', cl: false, cf: 85, sn: 0, tc: -8, r: 'clear', past: true },
+              { h: 6, m_s: 5100, lo_s: 4800, hi_s: 5400, d_m: 10, st: 'OPEN', cl: false, cf: 85, sn: 0, tc: -8, r: 'clear', past: false },
+              { h: 7, m_s: 6900, lo_s: 6500, hi_s: 7300, d_m: 38, st: 'CONGESTED', cl: false, cf: 85, sn: 0, tc: -7, r: 'peak', past: false },
+            ],
+          },
+        },
+        eb: {},
+      },
+    ],
+  });
+  leaveNowFeed.local_time = '2026-12-06 06:15 MST';
+  const vmLeaveNow = buildTripViewModel({ resortFeed: leaveNowFeed, feeders, geohash: denverHash, dir: 'wb', dateIso: '2026-12-06' });
+  assert.equal(vmLeaveNow.bestHour, 6);
+  assert.equal(vmLeaveNow.verdict, 'LEAVE_NOW');
+
+  // Today at 6 AM: 6 AM has 40m delay while 7 AM clears to 10m delay (diff 30m >= 15m) -> WAIT
+  const waitFeed = makeSyntheticResortFeed({
+    route_days: [
+      {
+        date: '2026-12-06',
+        day_label: 'Sun Dec 06',
+        horizon_days: 0,
+        day_kind: 'weekend',
+        is_holiday: false,
+        wb: {
+          g_i70_morrison: {
+            route: 'I-70 Floyd Hill',
+            dist_m: 100000,
+            hours: [
+              { h: 6, m_s: 7200, lo_s: 6900, hi_s: 7600, d_m: 40, st: 'CONGESTED', cl: false, cf: 80, sn: 2, tc: -9, r: 'peak', past: false },
+              { h: 7, m_s: 5100, lo_s: 4800, hi_s: 5400, d_m: 10, st: 'OPEN', cl: false, cf: 85, sn: 0, tc: -8, r: 'clear', past: false },
+            ],
+          },
+        },
+        eb: {},
+      },
+    ],
+  });
+  waitFeed.local_time = '2026-12-06 06:10 MST';
+  const vmWait = buildTripViewModel({ resortFeed: waitFeed, feeders, geohash: denverHash, dir: 'wb', dateIso: '2026-12-06' });
+  assert.equal(vmWait.bestHour, 7);
+  assert.equal(vmWait.verdict, 'WAIT');
+
+  // Tomorrow with 28m delay (< 30m) is GO; with 30m delay (>= 30m) is EXPECT_DELAYS
+  const delay28Feed = makeSyntheticResortFeed({
+    route_days: [
+      {
+        date: '2026-12-07',
+        day_label: 'Mon Dec 07',
+        horizon_days: 1,
+        day_kind: 'weekday',
+        is_holiday: false,
+        wb: {
+          g_i70_morrison: {
+            route: 'I-70 Floyd Hill',
+            dist_m: 100000,
+            hours: [{ h: 7, m_s: 6400, lo_s: 6100, hi_s: 6800, d_m: 28, st: 'SLOW', cl: false, cf: 80, sn: 1, tc: -8, r: 'snow', past: false }],
+          },
+        },
+        eb: {},
+      },
+    ],
+  });
+  assert.equal(
+    buildTripViewModel({ resortFeed: delay28Feed, feeders, geohash: denverHash, dir: 'wb', dateIso: '2026-12-07' }).verdict,
+    'GO',
+  );
+  delay28Feed.route_days[0].wb.g_i70_morrison.hours[0].d_m = 30;
+  assert.equal(
+    buildTripViewModel({ resortFeed: delay28Feed, feeders, geohash: denverHash, dir: 'wb', dateIso: '2026-12-07' }).verdict,
+    'EXPECT_DELAYS',
+  );
+
+  // Out-of-grid feeder uses 20.1168 m/s (45 mph) and 1.28 circuity
+  const edge = interpFeeders(feeders, 40.0, -104.8);
+  const outside = interpFeeders(feeders, 40.5, -104.8);
+  const outKm = haversineKm(40.5, -104.8, 40.0, -104.8);
+  const expectedExtraS = Math.round((outKm * 1.28 * 1000) / 20.1168);
+  assert.equal(outside.g_i70_morrison.feederS - edge.g_i70_morrison.feederS, expectedExtraS);
+});
+
+test('plain-English Why sheet renders road conditions, Attributed minutes, and past-hour miss explanation', () => {
+  // Road condition pill formatting ignores dry/unknown and humanizes snow/ice
+  assert.equal(formatRoadCondition('dry'), null);
+  assert.equal(formatRoadCondition('unknown'), null);
+  assert.deepEqual(formatRoadCondition('snow_packed'), { text: 'Snow packed', tone: 'warn' });
+  assert.deepEqual(formatRoadCondition('Icy Spots'), { text: 'Icy spots', tone: 'warn' });
+  assert.deepEqual(formatRoadCondition('slushy'), { text: 'Slushy', tone: 'warn' });
+
+  const condPills = extractRoadPills(
+    {
+      date: { key: 'today', date: '2026-12-06' },
+      resort: { slug: 'breck', corridorId: 'I-70' },
+      liveCorridor: { road_condition: 'snow_packed', incidents: [] },
+      activeAlerts: [],
+    },
+    { hour: 7, closed: false, candidates: [], tempC: -7, snowMmH: 0 },
+  );
+  assert.ok(condPills.some((p) => p.text === 'Snow packed'));
+
+  // Attributed minutes: rounded to 5m, max 3 lines, explains Tomorrow 6 AM vs 5 AM
+  const attrLines = buildAttributionLines({ attr: { t: 18, w: 14, l: 11 } });
+  assert.deepEqual(
+    attrLines.map((a) => a.text),
+    ['Typical traffic ~+20m', 'Weather ~+15m', 'Live slowdown ~+10m'],
+  );
+  assert.deepEqual(buildAttributionLines({ attr: { t: 2, w: 0, l: 0 } }), []);
+
+  // Past-hour miss explanation triggers >= 900s (15m) and stays silent < 900s
+  const bigMiss = buildPastMissExplanation(
+    {},
+    {
+      past: true,
+      actualS: 5100,
+      curveForecastS: 7200,
+      actualHuman: '1h25m',
+      actualForecastS: 7200,
+      actualForecastHuman: '2h00m',
+      actualState: 'settled',
+      actualMeanMph: 52,
+      reason: 'peak surge',
+    },
+  );
+  assert.match(bigMiss, /-35m faster than forecast/);
+  assert.match(bigMiss, /52 mph observed/);
+  assert.equal(
+    buildPastMissExplanation({}, { past: true, actualS: 5100, curveForecastS: 5700, actualState: 'settled' }),
+    null,
+  );
+
+  // Full renderWhySheetContent on Tomorrow includes "Attributed" section + compact plain-English lines
+  const mockBody = { innerHTML: '', querySelector: () => null };
+  const mockTitle = { textContent: '' };
+  const mockSub = { textContent: '' };
+  renderWhySheetContent({
+    titleEl: mockTitle,
+    subEl: mockSub,
+    bodyEl: mockBody,
+    vm: {
+      dir: 'wb',
+      origin: { displayLabel: 'Denver', geohash: '9xj64f' },
+      resort: { slug: 'breck', short: 'Breck', corridorId: 'I-70', caveat: '' },
+      date: { key: 'tomorrow', date: '2026-12-07', shortLabel: 'Tomorrow' },
+      activeAlerts: [],
+      liveCorridor: null,
+      liveRoutes: null,
+      strategyOptions: [],
+      hourly: [],
+    },
+    activePt: {
+      hour: 6,
+      label: '6:00 AM',
+      durationS: 7200,
+      durationHuman: '2h00m',
+      delayMin: 35,
+      past: false,
+      closed: false,
+      tempC: -10,
+      snowMmH: 3.0,
+      attr: { t: 21, w: 14, l: 0 },
+      candidates: [],
+    },
+  });
+  assert.match(mockBody.innerHTML, />Attributed</);
+  assert.match(mockBody.innerHTML, /Typical traffic.*~\+20m/);
+  assert.match(mockBody.innerHTML, /Weather.*~\+15m/);
+  assert.doesNotMatch(mockBody.innerHTML, /Code 15|\bCMV\b|\u2014/);
+});
+
+test('consumer Receipts supplements show horizon split, quiet closure notice, and daily summaries without ML jargon', () => {
+  const richReceipts = {
+    graded_receipts: [
+      { target_date: '2026-12-06', label: 'I-70 WB -> Breck', freeze_tag: 'd1_eve', error_min: -12 },
+      { target_date: '2026-12-06', label: 'I-70 WB -> Breck', freeze_tag: 'd0_am', error_min: -6 },
+    ],
+    closure_scorecard: { quarantined_closure_slots: 2, closure_hits: 2 },
+    daily_summaries: [
+      { date: '2026-12-06', label: 'Sun Dec 06 · Breck', predicted_human: '1h02m', actual_human: '1h11m', error_min: 9 },
+    ],
+  };
+  const supp = buildReceiptsSupplements(richReceipts);
+  assert.equal(supp.horizons.length, 2);
+  assert.equal(supp.horizons[0].label, 'Night-before');
+  assert.equal(supp.horizons[1].label, 'Morning-of');
+  assert.match(supp.closureNotice, /Closures graded separately: caught 2 of 2 highway closure windows/);
+  assert.equal(supp.dailySummaries[0].sentence, 'Called 1h02m, drove 1h11m (+9m)');
+
+  const { horizonHtml, closureHtml, dailyHtml } = renderReceiptsSupplementsHtml(richReceipts);
+  const combined = `${horizonHtml}${closureHtml}${dailyHtml}`;
+  assert.match(combined, /Night-before/);
+  assert.match(combined, /Morning-of/);
+  assert.match(combined, /Closures graded separately/);
+  assert.match(combined, /Called 1h02m, drove 1h11m \(\+9m\)/);
+  assert.doesNotMatch(combined, /Loop 1|Loop 2|Bayesian|cal_rev|overlap|\u2014/i);
+});
+
+test('public repository files contain zero em-dashes, PII, or banned vendor/ML/CDOT jargon', () => {
   const files = [
     'index.html',
     'about.html',
@@ -865,11 +1264,64 @@ test('public repository files contain zero em-dashes, PII, or banned vendor name
     'mcp/worker.mjs',
     'mcp/package.json',
   ];
-  const banned = [/\u2014/, /&mdash;/i, /\bpoplar\b/i, /\bthomasset\b/i, /open-meteo/i, /cotrip\.org/i, /TOMTOM_API_KEY|HERE_API_KEY/i];
+  const banned = [
+    /\u2014/,
+    /&mdash;/i,
+    /\bpoplar\b/i,
+    /\bthomasset\b/i,
+    /open-meteo/i,
+    /cotrip\.org/i,
+    /TOMTOM_API_KEY|HERE_API_KEY/i,
+  ];
   for (const rel of files) {
     const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     for (const rx of banned) {
       assert.equal(rx.test(text), false, `Forbidden pattern ${rx} matched in ${rel}`);
     }
   }
+
+  // Consumer UI files must additionally contain zero ML jargon, CDOT codes, or commercial vendor names
+  const consumerFiles = [
+    'index.html',
+    'about.html',
+    'styles/app.css',
+    'js/app.js',
+    'js/view_model.js',
+    'js/curve.js',
+    'js/why_sheet.js',
+    'js/sheets/receipts.js',
+    'js/sheets/receipts_data.js',
+  ];
+  const consumerBanned = [
+    /Loop 1/i,
+    /Loop 2/i,
+    /Bayesian/i,
+    /Code 15/i,
+    /\bCMV\b/,
+    /TomTom/i,
+    /\bHERE\b/,
+    /100% · Observed/,
+    /% confidence/,
+    /no analytics scripts/i,
+    /live highway flow feeds/i,
+  ];
+  for (const rel of consumerFiles) {
+    const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    for (const rx of consumerBanned) {
+      assert.equal(rx.test(text), false, `Consumer jargon pattern ${rx} matched in ${rel}`);
+    }
+  }
+
+  // Hero stat in app.js must not repeat numeric confidence dot
+  const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
+  assert.equal(appSrc.includes('ds-conf-dot'), false);
+
+  // about.html lists clean-room public sources explicitly
+  const aboutSrc = fs.readFileSync(path.join(ROOT, 'about.html'), 'utf8');
+  assert.match(aboutSrc, /Wavetronix Radar/);
+  assert.match(aboutSrc, /OpenTMS Incidents/);
+  assert.match(aboutSrc, /CDOT Road Conditions/);
+  assert.match(aboutSrc, /OTIS 3-yr Counts/);
+  assert.match(aboutSrc, /US Census Places/);
+  assert.match(aboutSrc, /OpenStreetMap \/ OSRM Road Baselines/);
 });

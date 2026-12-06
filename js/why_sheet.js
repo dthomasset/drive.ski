@@ -8,6 +8,7 @@
  */
 
 import {
+  formatDurationHuman,
   formatHourParts,
   formatSnowInHr,
   formatTempF,
@@ -566,8 +567,87 @@ function alertSeverityRank(alert) {
   return 1;
 }
 
+export function formatRoadCondition(raw) {
+  const txt = typeof raw === 'string' ? raw : (raw?.label || raw?.condition || raw?.status || '');
+  const clean = String(txt || '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean || /^(dry|clear|bare|normal|unknown|none|n\/a)$/i.test(clean)) return null;
+  const label = clean.charAt(0).toUpperCase() + clean.slice(1).toLowerCase();
+  const tone = /icy|ice|snow|slush|packed|slick|impassable/i.test(clean) ? 'warn' : 'neutral';
+  return { text: label, tone };
+}
+
+function resolveRouteRoadCondition(vm, explicitKey, isStandaloneAlt) {
+  if (isStandaloneAlt) {
+    const direct = vm.liveRoutes?.[explicitKey]?.road_condition;
+    if (direct) return direct;
+    if (vm.resort?.corridorId === ROUTE_DISPLAY_META[explicitKey].corridorId) {
+      return vm.liveCorridor?.road_condition || null;
+    }
+    return null;
+  }
+  if (explicitKey === 'g_us6_golden') {
+    return vm.liveRoutes?.g_us6_golden?.road_condition || vm.liveCorridor?.road_condition || null;
+  }
+  return vm.liveCorridor?.road_condition || null;
+}
+
+export function buildAttributionLines(activePt) {
+  const attr = activePt?.attr;
+  if (!attr || typeof attr !== 'object') return [];
+  const specs = [
+    ['t', 'Typical traffic'],
+    ['w', 'Weather'],
+    ['l', 'Live slowdown'],
+  ];
+  const lines = [];
+  for (const [key, label] of specs) {
+    const raw = Number(attr[key] ?? 0);
+    if (!Number.isFinite(raw) || raw <= 0) continue;
+    const rounded = Math.round(raw / 5) * 5;
+    if (rounded < 5) continue;
+    lines.push({ key, label, minutes: rounded, text: `${label} ~+${rounded}m` });
+    if (lines.length >= 3) break;
+  }
+  return lines;
+}
+
+export function buildPastMissExplanation(vm, activePt) {
+  if (!activePt?.past || !Number.isFinite(activePt.actualS)) return null;
+  const forecastS = Number.isFinite(activePt.curveForecastS)
+    ? activePt.curveForecastS
+    : Number.isFinite(activePt.actualForecastS)
+      ? activePt.actualForecastS
+      : activePt.durationS;
+  if (!Number.isFinite(forecastS)) return null;
+  const diffS = activePt.actualS - forecastS;
+  if (Math.abs(diffS) < 900) return null;
+
+  const deltaMin = Math.round(diffS / 60);
+  const signed = deltaMin > 0 ? `+${deltaMin}m` : `-${Math.abs(deltaMin)}m`;
+  const dirWord = deltaMin > 0 ? 'slower' : 'faster';
+  const verb = activePt.actualState === 'inflight' ? 'Tracking' : 'Ran';
+  const cleanReason = String(activePt.actualReason || activePt.reason || '')
+    .replace(/\u2014/g, ' - ')
+    .replace(/traction law[^,;]*/i, 'winter tire rules')
+    .replace(/chain law[^,;]*/i, 'chain rules')
+    .trim();
+  const fcHuman =
+    activePt.curveForecastS === activePt.actualForecastS && activePt.actualForecastHuman
+      ? activePt.actualForecastHuman
+      : formatDurationHuman(forecastS);
+  const actHuman = activePt.actualHuman || formatDurationHuman(activePt.actualS);
+
+  if (Number.isFinite(activePt.actualMeanMph) && activePt.actualMeanMph > 0) {
+    const mphTxt = `${Math.round(activePt.actualMeanMph)} mph observed`;
+    const tail = cleanReason ? `${mphTxt}; ${cleanReason}` : mphTxt;
+    return `${verb} ${signed} ${dirWord} than forecast (${tail}).`;
+  }
+  const causeTxt = cleanReason ? ` for ${cleanReason}` : '';
+  return `${verb} ${signed} ${dirWord} than forecast (drove ${actHuman} vs ${fcHuman} called${causeTxt}).`;
+}
+
 /**
- * Build compact road-rules, alert, and weather pills (deduplicated, severity-ranked).
+ * Build compact road-rules, alert, surface condition, and weather pills (deduplicated, severity-ranked).
  */
 export function extractRoadPills(vm, activePt) {
   const pills = [];
@@ -586,7 +666,7 @@ export function extractRoadPills(vm, activePt) {
     pills.push({ text: `${top.event || 'Winter Alert'}${til ? ` · ${til}` : ''}`, tone });
   }
 
-  // 2. Active CDOT closures, Traction Law (Code 15), and CMV Chain Law (Code 18) strictly on the user's route (Today only)
+  // 2. Active CDOT closures, traction rules, chain rules, and road surface conditions strictly on the user's route (Today only)
   const explicitKey = resolveExplicitRouteKey(activePt);
   const isStandaloneAlt = Boolean(explicitKey && explicitKey in ROUTE_DISPLAY_META);
   const maxMpOverride = explicitKey === 'g_us6_golden' ? I70_FLOYD_HILL_MP : null;
@@ -631,10 +711,17 @@ export function extractRoadPills(vm, activePt) {
   }
   if (tractionRange) {
     const span = tractionRange[1] > tractionRange[0] ? ` (MP ${tractionRange[0]}-${tractionRange[1]})` : '';
-    pills.push({ text: `Traction Law Code 15${span}`, tone: 'warn' });
+    pills.push({ text: `AWD/4WD or winter tires required${span}`, tone: 'warn' });
   }
   if (hasChainLaw) {
-    pills.push({ text: 'CMV Chain Law', tone: 'warn' });
+    pills.push({ text: 'Commercial chain law active', tone: 'warn' });
+  }
+
+  if (isToday) {
+    const condPill = formatRoadCondition(resolveRouteRoadCondition(vm, explicitKey, isStandaloneAlt));
+    if (condPill && !pills.some((p) => p.text.toLowerCase() === condPill.text.toLowerCase())) {
+      pills.push(condPill);
+    }
   }
 
   // 3. Selected-hour corridor weather
@@ -698,6 +785,12 @@ export function renderWhySheetContent({ titleEl, subEl, bodyEl, vm, activePt, on
 
   const sections = [];
 
+  // 0. Concise 1-line postmortem explanation when tapping a past observed hour with >= 15m miss
+  const missNote = buildPastMissExplanation(vm, activePt);
+  if (missNote) {
+    sections.push(`<div class="ds-note-box ds-miss-note">${esc(missNote)}</div>`);
+  }
+
   // 1. Live Per-Zone Corridor Ribbon strictly for the recommended route (Today only)
   const segModel =
     !vm.date || vm.date.key === 'today'
@@ -754,6 +847,17 @@ export function renderWhySheetContent({ titleEl, subEl, bodyEl, vm, activePt, on
       .join('');
     sections.push(
       `<div><div class="ds-sec-lbl"><span>Road Rules &amp; Weather</span></div><div class="ds-pills">${pillHtml}</div></div>`,
+    );
+  }
+
+  // 2b. Attributed Minute Breakdown (Tomorrow..D+7 and Today)
+  const attrLines = buildAttributionLines(activePt);
+  if (attrLines.length > 0) {
+    const attrHtml = attrLines
+      .map((a) => `<div class="ds-attr-row"><span>${esc(a.label)}</span> <strong>~+${a.minutes}m</strong></div>`)
+      .join('');
+    sections.push(
+      `<div><div class="ds-sec-lbl"><span>Attributed</span></div><div class="ds-attr-list">${attrHtml}</div></div>`,
     );
   }
 
