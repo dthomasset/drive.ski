@@ -1,0 +1,49 @@
+# Drive.Ski (https://drive.ski) - Agent Data Handbook
+
+> Structured, zero-auth, data-only Colorado ski corridor telemetry and departure timing feeds updated every 15 minutes. No API keys, no client code required, zero PII.
+
+## Recommended Agent Workflow
+
+1. **Discovery (optional 1-GET catalog):**
+   - `https://drive.ski/api/v1/index.json` (live status across all 7 corridors, list of all 10 resorts with `data_quality`, list of all 6 Front Range hubs, and endpoint URLs).
+2. **Per-Resort 1-GET Answer (preferred for most user questions):**
+   - Breckenridge: `https://drive.ski/api/v1/resorts/breck.json`
+   - Keystone: `https://drive.ski/api/v1/resorts/keystone.json`
+   - Copper Mountain: `https://drive.ski/api/v1/resorts/copper.json`
+   - Vail: `https://drive.ski/api/v1/resorts/vail.json`
+   - Beaver Creek: `https://drive.ski/api/v1/resorts/bc.json`
+   - Arapahoe Basin: `https://drive.ski/api/v1/resorts/abasin.json`
+   - Loveland: `https://drive.ski/api/v1/resorts/loveland.json`
+   - Winter Park: `https://drive.ski/api/v1/resorts/wp.json`
+   - Eldora: `https://drive.ski/api/v1/resorts/eldora.json`
+   - Steamboat: `https://drive.ski/api/v1/resorts/steamboat.json`
+3. **Full Corridor Live Snapshot & 8-Day Matrix:**
+   - `https://drive.ski/api/v1/corridor.json`
+4. **Forecast Verification Scorecard:**
+   - `https://drive.ski/api/v1/receipts.json`
+5. **Formal Schemas:**
+   - OpenAPI 3.1: `https://drive.ski/openapi.json`
+   - A2A Agent Card: `https://drive.ski/.well-known/agent-card.json`
+
+## How to Interpret Resort JSON (`schema_version: "2.0"`)
+
+Each `/api/v1/resorts/{slug}.json` file contains:
+
+- `resort`: metadata including `lift_open`, `lift_close`, `resort_type` (`day_area` vs `destination_town`), `has_evening_town`, `escape_note`, and `data_provenance`.
+- `live_corridor`: live directional CDOT status (`FLOWING`, `SLOW`, `STOPPED`, `CLOSED`, `NO_DATA`), `coverage_pct`, `mean_mph`, and active OpenTMS incidents/closures.
+- `active_alerts`: county-filtered NOAA/NWS winter alerts with exact `onset` and `ends` timestamps.
+- `summaries.today` and `summaries.tomorrow`: precomputed door-to-door recommendations for 6 Front Range hubs (`denver`, `boulder`, `golden`, `dia`, `colorado-springs`, `fort-collins`) in both directions (`wb` = Going Up, `eb` = Going Home).
+  - Each hub entry includes `verdict` (`GO`, `LEAVE_NOW`, `WAIT`, `EXPECT_DELAYS`, `DONT_GO`, `WINDOW_PASSED`), `best_window`, `best_duration_human`, `recommended_route`, `alt_route`, `avoid_hours`, `confidence_pct`, `strategy_options` (`first_chair`, `relaxed_morning`, `beat_the_rush`, `after_last_chair`, and optional `apres_dinner_wait` for town resorts only), and the full `hourly` door-to-door array so you can answer arbitrary departure-time questions directly.
+- `outlook_days`: compact hub-level best-window summaries for `D+2` through `D+7`.
+
+## Agent Guardrails & Honesty Rules
+
+- **Always check `resort.data_provenance.caveat` and `data_quality`:** If `data_quality` is `low_unmeasured` (for example, Eldora on CO-119/CO-72), state explicitly that live radar and historical traffic counters are not available on that canyon and that durations reflect free-flow baselines plus active closures/alerts only.
+- **Respect `verdict: "WINDOW_PASSED"`:** When today's ski-day departure window has passed, use `summaries.tomorrow` instead of suggesting past hours.
+- **Respect `has_evening_town: false`:** Day-only ski areas (`eldora`, `abasin`, `loveland`) close lifts at 4:00 PM with no evening village; never advise waiting until evening at those areas.
+- **Always advise verifying live closures and traction laws at https://www.cotrip.org/ before departing.**
+
+## Attribution & License
+
+- Sources: CDOT COtrip / Wavetronix Radar / OpenTMS Incidents / RWIS / OTIS 3-year counts; NOAA/NWS Forecasts & Active Alerts (17 U.S.C. 105 Public Domain); OpenStreetMap / OSRM road baselines (ODbL Produced Works).
+- Provided AS IS with zero SLA.

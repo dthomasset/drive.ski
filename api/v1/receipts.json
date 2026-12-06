@@ -1,0 +1,59 @@
+{
+  "schema_version": "2.0",
+  "generated_at_utc": "2026-12-06T03:58:20.578836+00:00",
+  "local_time": "2026-12-05 20:58 MST",
+  "methodology": "Frozen pre-departure ski-day forecasts graded against spatial-scoped, length-weighted CDOT radar speeds (confidence >= 50).",
+  "summary": {
+    "graded_count": 0,
+    "pending_count": 4,
+    "mae_min": null,
+    "within_15m_pct": null
+  },
+  "pending_calls": [
+    {
+      "target_date": "2026-12-06",
+      "label": "I-70 WB -> Breckenridge",
+      "freeze_tag": "d1_eve",
+      "issued_at": "2026-12-05 20:58 MST",
+      "best_window": "7:00 AM - 8:00 AM",
+      "predicted_trunk_human": "1h35m",
+      "confidence": 80,
+      "verdict": "EXPECT_DELAYS",
+      "reason": "peak surge, snow showers, winter storm warning"
+    },
+    {
+      "target_date": "2026-12-06",
+      "label": "Breckenridge -> I-70 EB",
+      "freeze_tag": "d1_eve",
+      "issued_at": "2026-12-05 20:58 MST",
+      "best_window": "4:00 PM - 5:00 PM",
+      "predicted_trunk_human": "1h35m",
+      "confidence": 86,
+      "verdict": "EXPECT_DELAYS",
+      "reason": "peak surge"
+    },
+    {
+      "target_date": "2026-12-06",
+      "label": "I-70 WB -> Vail",
+      "freeze_tag": "d1_eve",
+      "issued_at": "2026-12-05 20:58 MST",
+      "best_window": "6:00 AM - 7:00 AM",
+      "predicted_trunk_human": "1h32m",
+      "confidence": 80,
+      "verdict": "GO",
+      "reason": "snow showers, winter storm warning"
+    },
+    {
+      "target_date": "2026-12-06",
+      "label": "Vail -> I-70 EB",
+      "freeze_tag": "d1_eve",
+      "issued_at": "2026-12-05 20:58 MST",
+      "best_window": "4:00 PM - 5:00 PM",
+      "predicted_trunk_human": "1h11m",
+      "confidence": 86,
+      "verdict": "GO",
+      "reason": "clear window"
+    }
+  ],
+  "graded_receipts": []
+}

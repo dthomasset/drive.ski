@@ -1,0 +1,118 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Drive.Ski Colorado Mountain Corridor Data API",
+    "version": "2.0.0",
+    "description": "Zero-auth, data-only, CDN-cached Colorado ski corridor live telemetry, precomputed ski-day departure windows across 6 Front Range hubs, county-scoped NWS winter alerts, and self-graded CDOT radar accuracy receipts. Updated every 15 minutes.",
+    "contact": {
+      "name": "Drive.Ski",
+      "url": "https://drive.ski"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://drive.ski",
+      "description": "Static CDN Data Feed"
+    }
+  ],
+  "paths": {
+    "/api/v1/index.json": {
+      "get": {
+        "operationId": "getFeedIndex",
+        "summary": "1-GET master discovery manifest with live corridor statuses, resorts, data quality flags, and hub list",
+        "responses": {
+          "200": {
+            "description": "Master catalog of all Drive.Ski endpoints, resorts, hubs, and live status summaries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["schema_version", "generated_at_utc", "local_time", "endpoints", "resorts", "hubs"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/corridor.json": {
+      "get": {
+        "operationId": "getCorridorTelemetry",
+        "summary": "Live CDOT corridor speeds/incidents, active CO winter NWS alerts, and 8-day hourly corridor outlook",
+        "responses": {
+          "200": {
+            "description": "Live corridor snapshot and 8-day hourly resort corridor curves",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["schema_version", "generated_at_utc", "corridors", "active_alerts", "resorts", "days"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resorts/{slug}.json": {
+      "get": {
+        "operationId": "getResortDepartureFeed",
+        "summary": "1-GET self-contained resort report with live corridor status, county-filtered alerts, 6-hub Today/Tomorrow recommendations + full hourly door-to-door curves, and D+2..D+7 outlook",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "breck",
+                "keystone",
+                "copper",
+                "vail",
+                "bc",
+                "abasin",
+                "loveland",
+                "wp",
+                "eldora",
+                "steamboat"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Structured resort metadata, provenance, live status, alerts, hub summaries, hourly curves, and 8-day outlook",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["schema_version", "generated_at_utc", "resort", "live_corridor", "active_alerts", "summaries", "outlook_days"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/receipts.json": {
+      "get": {
+        "operationId": "getAccuracyReceipts",
+        "summary": "Self-graded forecast vs. measured CDOT Wavetronix radar accuracy scorecard",
+        "responses": {
+          "200": {
+            "description": "Rolling MAE, within-15m hit rate, pending forecast locks, and graded receipts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["schema_version", "generated_at_utc", "summary", "pending_calls", "graded_receipts"]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

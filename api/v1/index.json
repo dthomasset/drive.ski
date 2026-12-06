@@ -1,0 +1,199 @@
+{
+  "schema_version": "2.0",
+  "generated_at_utc": "2026-12-06T03:58:20.578836+00:00",
+  "local_time": "2026-12-05 20:58 MST",
+  "timezone": "America/Denver",
+  "refresh_cadence_minutes": 15,
+  "endpoints": {
+    "index": "https://drive.ski/api/v1/index.json",
+    "corridor": "https://drive.ski/api/v1/corridor.json",
+    "receipts": "https://drive.ski/api/v1/receipts.json",
+    "resort_template": "https://drive.ski/api/v1/resorts/{slug}.json",
+    "openapi": "https://drive.ski/openapi.json",
+    "llms_txt": "https://drive.ski/llms.txt",
+    "agent_card": "https://drive.ski/.well-known/agent-card.json"
+  },
+  "corridor_status_summary": {
+    "I-70": {
+      "wb_status": "STOPPED",
+      "wb_coverage_pct": 95.2,
+      "eb_status": "SLOW",
+      "eb_coverage_pct": 95.2
+    },
+    "US-6": {
+      "wb_status": "CLOSED",
+      "wb_coverage_pct": 0.0,
+      "eb_status": "NO_DATA",
+      "eb_coverage_pct": 0.0
+    },
+    "US-285": {
+      "wb_status": "NO_DATA",
+      "wb_coverage_pct": 0.0,
+      "eb_status": "NO_DATA",
+      "eb_coverage_pct": 0.0
+    },
+    "US-40": {
+      "wb_status": "CLOSED",
+      "wb_coverage_pct": 0.0,
+      "eb_status": "NO_DATA",
+      "eb_coverage_pct": 0.0
+    },
+    "CO-119": {
+      "wb_status": "NO_DATA",
+      "wb_coverage_pct": 0.0,
+      "eb_status": "NO_DATA",
+      "eb_coverage_pct": 0.0
+    },
+    "CO-72": {
+      "wb_status": "NO_DATA",
+      "wb_coverage_pct": 0.0,
+      "eb_status": "NO_DATA",
+      "eb_coverage_pct": 0.0
+    },
+    "US-24": {
+      "wb_status": "CLOSED",
+      "wb_coverage_pct": 0.0,
+      "eb_status": "NO_DATA",
+      "eb_coverage_pct": 0.0
+    }
+  },
+  "hubs": [
+    {
+      "id": "denver",
+      "label": "Denver"
+    },
+    {
+      "id": "boulder",
+      "label": "Boulder"
+    },
+    {
+      "id": "golden",
+      "label": "Golden"
+    },
+    {
+      "id": "dia",
+      "label": "Denver Airport (DEN)"
+    },
+    {
+      "id": "colorado-springs",
+      "label": "Colorado Springs"
+    },
+    {
+      "id": "fort-collins",
+      "label": "Fort Collins"
+    }
+  ],
+  "resorts": [
+    {
+      "slug": "breck",
+      "name": "Breckenridge",
+      "corridor_id": "I-70",
+      "resort_type": "destination_town",
+      "lift_open": "08:55",
+      "lift_close": "16:00",
+      "data_quality": "high",
+      "endpoint": "https://drive.ski/api/v1/resorts/breck.json"
+    },
+    {
+      "slug": "keystone",
+      "name": "Keystone",
+      "corridor_id": "I-70",
+      "resort_type": "destination_town",
+      "lift_open": "08:30",
+      "lift_close": "16:00",
+      "data_quality": "high",
+      "endpoint": "https://drive.ski/api/v1/resorts/keystone.json"
+    },
+    {
+      "slug": "copper",
+      "name": "Copper Mountain",
+      "corridor_id": "I-70",
+      "resort_type": "destination_town",
+      "lift_open": "08:30",
+      "lift_close": "16:00",
+      "data_quality": "high",
+      "endpoint": "https://drive.ski/api/v1/resorts/copper.json"
+    },
+    {
+      "slug": "vail",
+      "name": "Vail",
+      "corridor_id": "I-70",
+      "resort_type": "destination_town",
+      "lift_open": "08:30",
+      "lift_close": "15:30",
+      "data_quality": "high",
+      "endpoint": "https://drive.ski/api/v1/resorts/vail.json"
+    },
+    {
+      "slug": "bc",
+      "name": "Beaver Creek",
+      "corridor_id": "I-70",
+      "resort_type": "destination_town",
+      "lift_open": "08:30",
+      "lift_close": "16:00",
+      "data_quality": "high",
+      "endpoint": "https://drive.ski/api/v1/resorts/bc.json"
+    },
+    {
+      "slug": "abasin",
+      "name": "Arapahoe Basin",
+      "corridor_id": "I-70",
+      "resort_type": "day_area",
+      "lift_open": "08:30",
+      "lift_close": "16:00",
+      "data_quality": "high",
+      "endpoint": "https://drive.ski/api/v1/resorts/abasin.json"
+    },
+    {
+      "slug": "loveland",
+      "name": "Loveland",
+      "corridor_id": "I-70",
+      "resort_type": "day_area",
+      "lift_open": "08:30",
+      "lift_close": "16:00",
+      "data_quality": "high",
+      "endpoint": "https://drive.ski/api/v1/resorts/loveland.json"
+    },
+    {
+      "slug": "wp",
+      "name": "Winter Park",
+      "corridor_id": "US-40",
+      "resort_type": "destination_town",
+      "lift_open": "08:30",
+      "lift_close": "16:00",
+      "data_quality": "medium",
+      "endpoint": "https://drive.ski/api/v1/resorts/wp.json"
+    },
+    {
+      "slug": "eldora",
+      "name": "Eldora",
+      "corridor_id": "CO-119",
+      "resort_type": "day_area",
+      "lift_open": "08:30",
+      "lift_close": "16:00",
+      "data_quality": "low_unmeasured",
+      "endpoint": "https://drive.ski/api/v1/resorts/eldora.json"
+    },
+    {
+      "slug": "steamboat",
+      "name": "Steamboat",
+      "corridor_id": "I-70",
+      "resort_type": "destination_town",
+      "lift_open": "08:30",
+      "lift_close": "16:00",
+      "data_quality": "partial",
+      "endpoint": "https://drive.ski/api/v1/resorts/steamboat.json"
+    }
+  ],
+  "active_alert_count": 3,
+  "provenance": {
+    "commercial_clean_room": true,
+    "data_only_api": true,
+    "sources": [
+      "CDOT COtrip / Wavetronix Radar / OpenTMS Incidents / RWIS / OTIS 3-yr Counts",
+      "NOAA / National Weather Service Forecast Archive & Active Alerts (17 U.S.C. 105 Public Domain)",
+      "OpenStreetMap / OSRM Front Range Road Baselines (ODbL Produced Works)"
+    ],
+    "disclaimer": "Experimental congestion and departure timing data feed. Always verify live road conditions, closures, and traction laws at COtrip.org before departing. Provided AS IS with zero SLA."
+  }
+}
