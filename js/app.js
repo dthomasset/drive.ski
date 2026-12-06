@@ -21,6 +21,8 @@ import {
   DEFAULT_HUB_GEOHASH,
   buildTripViewModel,
   formatHourParts,
+  resolveDetourNotice,
+  resolveHourAlert,
 } from './view_model.js';
 import { attachCurveScrub, renderWaveCurve } from './curve.js';
 import { looksLikeStreetQuery, searchLocalPlaces } from './places_search.js';
@@ -155,10 +157,12 @@ function renderMadlib(vm) {
 function renderHero(vm, activePt) {
   const timeEl = document.getElementById('ds-time');
   const statEl = document.getElementById('ds-stat');
+  const detourEl = document.getElementById('ds-detour');
   const resetBtn = document.getElementById('ds-reset-best');
 
   const isScrubbed = state.selectedHour !== null;
   timeEl.classList.remove('ds-time--danger', 'ds-time--muted');
+  if (detourEl) detourEl.hidden = true;
 
   if (!isScrubbed && vm.verdict === 'DONT_GO') {
     timeEl.textContent = 'Stay in Bed';
@@ -216,6 +220,16 @@ function renderHero(vm, activePt) {
     `<span>· ${esc(routeTxt)}</span>` +
     `<span>·</span>` +
     `<span class="${dotCls}">${ptConf}%</span>`;
+
+  const detour = resolveDetourNotice(vm, displayPt);
+  if (detourEl && detour) {
+    detourEl.innerHTML =
+      `<span class="ds-detour__dot" aria-hidden="true"></span>` +
+      `<span class="ds-detour__route">Detour: ${esc(detour.detourName)}</span>` +
+      `<span class="ds-detour__sep" aria-hidden="true">·</span>` +
+      `<span class="ds-detour__cause">${esc(detour.closedLabel)}</span>`;
+    detourEl.hidden = false;
+  }
 }
 
 function renderConfidence(vm, activePt) {
@@ -234,10 +248,11 @@ function renderConfidence(vm, activePt) {
   const sourceTag = vm.resort.dataQuality === 'low_unmeasured' ? 'Baseline + NWS' : 'CDOT + NWS';
   txt.textContent = `${confPct}% · ${sourceTag}`;
 
+  const hourAlert = resolveHourAlert(vm, activePt);
   alertEl.className = '';
-  if (vm.alertHeadline) {
-    alertEl.textContent = vm.alertHeadline;
-    alertEl.className = vm.alertTone === 'danger' ? 'ds-meta-danger' : 'ds-meta-warn';
+  if (hourAlert.headline) {
+    alertEl.textContent = hourAlert.headline;
+    alertEl.className = hourAlert.tone === 'danger' ? 'ds-meta-danger' : 'ds-meta-warn';
   } else {
     alertEl.textContent = '';
   }

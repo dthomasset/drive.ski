@@ -81,6 +81,15 @@ html, body {
 }
 .ds-quiet-btn:hover { color: var(--ink); }
 .ds-quiet-btn[hidden] { display: none; }
+#ds-install-btn {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 9px;
+  margin-right: 4px;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--sheet);
+}
 
 .ds-main { display: flex; flex-direction: column; padding-top: 24px; }
 
@@ -175,6 +184,28 @@ html, body {
 .ds-conf-dot--mid::before { background: #f59e0b; }
 .ds-conf-dot--low { color: var(--red); }
 .ds-conf-dot--low::before { background: #dc2626; }
+
+.ds-detour {
+  margin-top: 6px;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+.ds-detour[hidden] { display: none; }
+.ds-detour__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--red);
+  flex-shrink: 0;
+}
+.ds-detour__route { color: var(--ink); font-weight: 700; }
+.ds-detour__sep { color: var(--faint); font-weight: 400; }
+.ds-detour__cause { color: var(--red); font-weight: 600; }
 
 .ds-wave-section { margin-top: 24px; width: 100%; user-select: none; -webkit-user-select: none; }
 .ds-wave-host { width: 100%; touch-action: pan-y; cursor: ew-resize; }

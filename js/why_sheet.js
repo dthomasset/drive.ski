@@ -7,7 +7,14 @@
  *   3. Visual route comparison bars + tappable better-window Jump button
  */
 
-import { formatHourParts, formatSnowInHr, formatTempF } from './view_model.js';
+import {
+  formatHourParts,
+  formatSnowInHr,
+  formatTempF,
+  hasPrimaryClosureAtHour,
+  isAlertActiveAtHour,
+  resolveDetourNotice,
+} from './view_model.js';
 
 const I70_WEST_EXIT_MP = {
   wp: 232,
@@ -266,9 +273,14 @@ function alertSeverityRank(alert) {
  */
 export function extractRoadPills(vm, activePt) {
   const pills = [];
+  const isToday = !vm.date || vm.date.key === 'today';
+  const hourHasClosure = hasPrimaryClosureAtHour(vm, activePt);
 
-  // 1. Highest-severity NWS alert (never bury a Warning behind a Plains Advisory)
-  const alerts = (vm.activeAlerts || []).slice().sort((a, b) => alertSeverityRank(b) - alertSeverityRank(a));
+  // 1. Highest-severity NWS alert active for the selected departure hour
+  const alerts = (vm.activeAlerts || [])
+    .filter((a) => (activePt ? isAlertActiveAtHour(a, vm.date?.date, activePt.hour) : true))
+    .slice()
+    .sort((a, b) => alertSeverityRank(b) - alertSeverityRank(a));
   if (alerts.length > 0) {
     const top = alerts[0];
     const til = formatEndClock(top.ends);
@@ -276,19 +288,19 @@ export function extractRoadPills(vm, activePt) {
     pills.push({ text: `${top.event || 'Winter Alert'}${til ? ` · ${til}` : ''}`, tone });
   }
 
-  // 2. Active CDOT closures, Traction Law (Code 15), and CMV Chain Law (Code 18) strictly on the user's stretch
+  // 2. Active CDOT closures, Traction Law (Code 15), and CMV Chain Law (Code 18) strictly on the user's stretch (Today only)
   const { clipLo, clipHi } = corridorClipBounds(vm.resort);
 
   let tractionRange = null;
   let hasChainLaw = false;
   let closureMp = null;
 
-  for (const inc of vm.liveCorridor?.incidents || []) {
+  for (const inc of isToday ? vm.liveCorridor?.incidents || [] : []) {
     const clipped = clipInterval(inc.mp ?? 0, inc.end_mp ?? inc.mp ?? 0, clipLo, clipHi);
     if (!clipped) continue;
     const [cLo, cHi] = [Math.round(clipped[0]), Math.round(clipped[1])];
     const t = String(inc.type || '');
-    if (inc.is_closure && closureMp === null) {
+    if (inc.is_closure && hourHasClosure && closureMp === null) {
       const rawMp = Number(inc.mp ?? cLo);
       closureMp = Math.round(Math.max(clipLo, Math.min(clipHi, rawMp)));
     } else if (/traction law/i.test(t)) {
@@ -360,17 +372,21 @@ export function renderWhySheetContent({ titleEl, subEl, bodyEl, vm, activePt, on
         : `${vm.resort.short} → ${vm.origin.displayLabel} · ${hrLabel}`;
   }
   if (subEl) {
+    const detour = resolveDetourNotice(vm, activePt);
     const delayTxt =
       activePt && activePt.delayMin >= 3
         ? `+${activePt.delayMin}m above free-flow`
         : 'Near free-flow';
-    subEl.textContent = `Zone ${vm.origin.geohash} · ${delayTxt}`;
+    subEl.textContent = detour
+      ? `Detour: ${detour.detourName} · ${detour.closedLabel}`
+      : `Zone ${vm.origin.geohash} · ${delayTxt}`;
   }
 
   const sections = [];
 
-  // 1. Live Per-Zone Corridor Ribbon (shown when viewing Today or live sensors exist)
-  const segModel = buildCorridorSegments(vm.liveCorridor, vm.resort, vm.dir);
+  // 1. Live Per-Zone Corridor Ribbon (shown only when viewing Today)
+  const segModel =
+    !vm.date || vm.date.key === 'today' ? buildCorridorSegments(vm.liveCorridor, vm.resort, vm.dir) : null;
   if (segModel && !segModel.unmeasured && segModel.ribbon.length > 0) {
     const segBars = segModel.ribbon
       .map((s) => {

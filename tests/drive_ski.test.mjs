@@ -19,8 +19,11 @@ import {
   buildTripViewModel,
   formatDurationHuman,
   formatHourParts,
+  hasPrimaryClosureAtHour,
   interpFeeders,
   resolveDefaultDate,
+  resolveDetourNotice,
+  resolveHourAlert,
   shortRouteLabel,
 } from '../js/view_model.js';
 import { looksLikeStreetQuery, searchLocalPlaces } from '../js/places_search.js';
@@ -254,6 +257,69 @@ test('closed primary gateway automatically fails over to fastest open alternate'
   assert.equal(vm.verdict, 'GO');
   assert.equal(vm.hourly[0].routeShort, 'I-70');
   assert.equal(vm.hourly[0].candidates[1].closed, true);
+
+  // Detour notice clarifies open detour route ONLY when the primary corridor is closed
+  const detourVm = { date: { key: 'today' }, resort: { corridorId: 'I-70' }, liveCorridor: { has_closure: true }, verdict: 'GO' };
+  const detour = resolveDetourNotice(
+    detourVm,
+    { route: 'US-285 Hoosier', routeShort: 'US-285', closed: false, candidates: [{ route: 'I-70 Floyd Hill', routeShort: 'I-70', closed: true }] },
+  );
+  assert.deepEqual(detour, { detourName: 'Hoosier Pass', closedLabel: 'I-70 Closure Active' });
+  assert.equal(resolveDetourNotice({ date: { key: 'today' }, verdict: 'DONT_GO' }, { closed: true }), null);
+  // When primary I-70 wins and ONLY an alternate (e.g. US-285 or US-6) is closed, MUST NOT show a detour!
+  assert.equal(resolveDetourNotice(vm, vm.hourly[0]), null);
+  assert.equal(
+    resolveDetourNotice(detourVm, {
+      hour: 8,
+      route: 'I-70 Floyd Hill',
+      routeShort: 'I-70',
+      closed: false,
+      candidates: [
+        { route: 'I-70 Floyd Hill', routeShort: 'I-70', closed: false },
+        { route: 'US-285 Hoosier', routeShort: 'US-285', closed: true },
+      ],
+    }),
+    null,
+  );
+  assert.equal(
+    hasPrimaryClosureAtHour(detourVm, {
+      hour: 8,
+      route: 'I-70 Floyd Hill',
+      routeShort: 'I-70',
+      closed: false,
+      candidates: [
+        { route: 'I-70 Floyd Hill', routeShort: 'I-70', closed: false },
+        { route: 'US-285 Hoosier', routeShort: 'US-285', closed: true },
+      ],
+    }),
+    false,
+  );
+  // Future open hour (e.g. 5 PM EB) with no closed candidate MUST NOT claim closure active!
+  assert.equal(
+    resolveDetourNotice(detourVm, {
+      hour: 17,
+      route: 'I-70 Floyd Hill',
+      routeShort: 'I-70',
+      closed: false,
+      candidates: [{ route: 'I-70 Floyd Hill', routeShort: 'I-70', closed: false }],
+    }),
+    null,
+  );
+
+  // Hour-accurate alert suppresses morning closure & expired morning warning at 5 PM,
+  // while matching mid-hour onsets cleanly
+  const alertVm = {
+    date: { key: 'today', date: '2026-12-06' },
+    resort: { corridorId: 'I-70', dataQuality: 'high' },
+    liveCorridor: { has_closure: true },
+    verdict: 'GO',
+    activeAlerts: [{ event: 'Winter Storm Warning', onset: '2026-12-06T08:15:00-07:00', ends: '2026-12-06T11:00:00-07:00' }],
+  };
+  assert.equal(resolveHourAlert(alertVm, { hour: 7, closed: false }).headline, '');
+  assert.equal(resolveHourAlert(alertVm, { hour: 8, closed: false }).headline, 'Winter Storm Warning');
+  assert.equal(resolveHourAlert(alertVm, { hour: 11, closed: false }).headline, '');
+  assert.equal(resolveHourAlert(alertVm, { hour: 17, closed: false }).headline, '');
+  assert.equal(resolveHourAlert(alertVm, { hour: 8, closed: true }).headline, 'I-70 Closure Active');
 });
 
 test('bilinear feeder interpolation agrees smoothly across grid interior', () => {
@@ -347,19 +413,78 @@ test('why_sheet slices live I-70 zones cleanly to resort exit and ranks warnings
   // Severity ranking picks Winter Storm Warning over Plains Advisory + extracts Traction/Chain pills
   const pills = extractRoadPills(
     {
+      date: { key: 'today', date: '2026-12-06' },
       resort: { slug: 'breck', corridorId: 'I-70' },
-      liveCorridor: liveWb,
+      liveCorridor: {
+        ...liveWb,
+        incidents: [
+          ...liveWb.incidents,
+          { type: 'Road Closure', is_closure: true, mp: 225, end_mp: 225 },
+        ],
+      },
       activeAlerts: [
-        { event: 'Winter Weather Advisory', ends: '2026-12-06T11:00:00-07:00' },
-        { event: 'Winter Storm Warning', ends: '2026-12-06T11:00:00-07:00' },
+        { event: 'Winter Weather Advisory', onset: '2026-12-06T03:28:00-07:00', ends: '2026-12-06T11:00:00-07:00' },
+        { event: 'Winter Storm Warning', onset: '2026-12-06T03:28:00-07:00', ends: '2026-12-06T11:00:00-07:00' },
       ],
     },
-    { tempC: -13.3, snowMmH: 5.0 },
+    { hour: 8, closed: false, candidates: [{ route: 'I-70 Floyd Hill', routeShort: 'I-70', closed: true }], tempC: -13.3, snowMmH: 5.0 },
   );
   assert.match(pills[0].text, /^Winter Storm Warning/);
+  assert.ok(pills.some((p) => p.text === 'Closure near MP 225'));
   assert.ok(pills.some((p) => /Traction Law Code 15/.test(p.text)));
   assert.ok(pills.some((p) => p.text === 'CMV Chain Law'));
   assert.ok(pills.some((p) => /°F/.test(p.text)));
+
+  // At 5 PM open hour, expired morning warning & morning closure pill are suppressed
+  const pmPills = extractRoadPills(
+    {
+      date: { key: 'today', date: '2026-12-06' },
+      resort: { slug: 'breck', corridorId: 'I-70' },
+      liveCorridor: {
+        ...liveWb,
+        incidents: [{ type: 'Road Closure', is_closure: true, mp: 225, end_mp: 225 }],
+      },
+      activeAlerts: [{ event: 'Winter Storm Warning', onset: '2026-12-06T03:28:00-07:00', ends: '2026-12-06T11:00:00-07:00' }],
+    },
+    { hour: 17, closed: false, candidates: [{ route: 'I-70 Floyd Hill', closed: false }], tempC: -8.0, snowMmH: 0 },
+  );
+  assert.equal(pmPills.some((p) => /Warning|Closure/.test(p.text)), false);
+
+  // When only an alternate is closed and primary I-70 is open, Closure pill is suppressed
+  const altClosedPills = extractRoadPills(
+    {
+      date: { key: 'today', date: '2026-12-06' },
+      resort: { slug: 'breck', corridorId: 'I-70' },
+      liveCorridor: {
+        ...liveWb,
+        incidents: [{ type: 'Road Closure', is_closure: true, mp: 225, end_mp: 225 }],
+      },
+      activeAlerts: [],
+    },
+    {
+      hour: 8,
+      closed: false,
+      candidates: [
+        { route: 'I-70 Floyd Hill', routeShort: 'I-70', closed: false },
+        { route: 'US-285 Hoosier', routeShort: 'US-285', closed: true },
+      ],
+      tempC: -8.0,
+      snowMmH: 0,
+    },
+  );
+  assert.equal(altClosedPills.some((p) => /Closure/.test(p.text)), false);
+
+  // On Tomorrow, live CDOT incidents are never carried forward
+  const tomPills = extractRoadPills(
+    {
+      date: { key: 'tomorrow', date: '2026-12-07' },
+      resort: { slug: 'breck', corridorId: 'I-70' },
+      liveCorridor: liveWb,
+      activeAlerts: [],
+    },
+    { hour: 8, closed: false, candidates: [], tempC: -5.0, snowMmH: 0 },
+  );
+  assert.equal(tomPills.some((p) => /Traction|Chain|Closure/.test(p.text)), false);
 });
 
 test('public repository files contain zero em-dashes, PII, or banned vendor names', () => {

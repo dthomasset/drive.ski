@@ -35,6 +35,16 @@ const ROUTE_SHORT_MAP = {
   'US-40 Berthoud': 'US-40',
 };
 
+const DETOUR_NAME_MAP = {
+  'US-285 Hoosier': 'Hoosier Pass',
+  'US-6 Clear Creek': 'US-6 Clear Creek',
+  'US-24 Ute Pass': 'Ute Pass',
+  'CO-72 Coal Creek': 'Coal Creek',
+  'CO-119 Boulder Cyn': 'Boulder Canyon',
+  'I-70 Floyd Hill': 'I-70',
+  'US-40 Berthoud': 'Berthoud Pass',
+};
+
 const STRATEGY_LABELS = {
   first_chair: 'First chair',
   relaxed_morning: 'Relaxed morning',
@@ -502,6 +512,77 @@ export function resolveDefaultDate(resortFeed, dir = 'wb', geohash = DEFAULT_HUB
     return days[1].date;
   }
   return days[0].date;
+}
+
+function isPrimaryCorridorCandidate(cand, corridorId) {
+  if (!cand) return false;
+  const cid = String(corridorId || '');
+  if (cid && (cand.routeShort === cid || String(cand.route || '').startsWith(cid))) return true;
+  if (cid === 'US-40' && (cand.routeShort === 'I-70' || String(cand.route || '').startsWith('I-70'))) return true;
+  return false;
+}
+
+function formatClosureLabel(vm, fallbackRoute = '') {
+  const cid = vm.resort?.corridorId || 'Corridor';
+  const hasLiveClosure = Boolean(vm.date?.key === 'today' && vm.liveCorridor?.has_closure);
+  if (hasLiveClosure) return `${cid} Closure Active`;
+  return `${fallbackRoute || cid} Closed`;
+}
+
+export function hasPrimaryClosureAtHour(vm, activePt) {
+  if (!vm || !activePt) return false;
+  if (activePt.closed) return true;
+  return (activePt.candidates || []).some(
+    (c) => c.closed && isPrimaryCorridorCandidate(c, vm.resort?.corridorId),
+  );
+}
+
+export function resolveDetourNotice(vm, activePt) {
+  if (!vm || !activePt || activePt.closed) return null;
+  const cid = vm.resort?.corridorId;
+  if (isPrimaryCorridorCandidate(activePt, cid)) return null;
+  const closedPrimary = (activePt.candidates || []).find(
+    (c) => c.closed && isPrimaryCorridorCandidate(c, cid),
+  );
+  if (!closedPrimary) return null;
+
+  const detourName = DETOUR_NAME_MAP[activePt.route] || activePt.routeShort || activePt.route || 'Alternate';
+  return { detourName, closedLabel: formatClosureLabel(vm, closedPrimary.route) };
+}
+
+export function isAlertActiveAtHour(alert, dateIso, hour) {
+  if (!dateIso || !Number.isFinite(hour)) return true;
+  const parseLocal = (iso) => {
+    const m = String(iso || '').match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/);
+    return m ? `${m[1]}T${m[2]}:${m[3]}` : null;
+  };
+  const hh = String(Math.floor(hour)).padStart(2, '0');
+  const slotStart = `${dateIso}T${hh}:00`;
+  const slotEnd = `${dateIso}T${hh}:59`;
+  const onset = parseLocal(alert?.onset);
+  const ends = parseLocal(alert?.ends || alert?.expires);
+  if (onset && slotEnd < onset) return false;
+  if (ends && ends <= slotStart) return false;
+  return true;
+}
+
+export function resolveHourAlert(vm, activePt) {
+  if (!vm) return { headline: '', tone: 'none' };
+  const isClosed = activePt ? Boolean(activePt.closed) : vm.verdict === 'DONT_GO';
+  if (isClosed) {
+    return { headline: formatClosureLabel(vm), tone: 'danger' };
+  }
+  const alerts = (vm.activeAlerts || []).filter((a) =>
+    activePt ? isAlertActiveAtHour(a, vm.date?.date, activePt.hour) : true,
+  );
+  if (alerts.length > 0) {
+    const severe = alerts.find((a) => /warning/i.test(a.event || '')) || alerts[0];
+    return { headline: severe.event || 'Winter Weather Alert', tone: 'warn' };
+  }
+  if (vm.resort?.dataQuality === 'low_unmeasured') {
+    return { headline: 'Unmeasured canyon', tone: 'warn' };
+  }
+  return { headline: '', tone: 'none' };
 }
 
 function pickAlertSummary(resortFeed, dir, isToday) {
