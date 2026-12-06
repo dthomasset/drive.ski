@@ -205,6 +205,43 @@ function renderHero(vm, activePt) {
     resetBtn.hidden = true;
   }
 
+  if (displayPt.past && Number.isFinite(displayPt.actualS)) {
+    const isInflight = displayPt.actualState === 'inflight';
+    const routeTag = !displayPt.actualMatchesWin && displayPt.actualRoute ? ` ${displayPt.actualRoute}` : '';
+    const actualTxt = isInflight
+      ? `~${displayPt.actualHuman}${routeTag} en route`
+      : `${displayPt.actualHuman}${routeTag} actual`;
+    const estHuman = displayPt.actualForecastHuman || displayPt.durationHuman;
+    const estPrefix =
+      !displayPt.actualMatchesWin && displayPt.actualForecastRoute
+        ? `${displayPt.actualForecastRoute} est.`
+        : 'est.';
+    const delta = displayPt.actualDeltaMin;
+    let deltaHtml = '';
+    if (Number.isFinite(delta)) {
+      if (delta < 0) {
+        deltaHtml = `<span class="ds-delta ds-delta--fast">(−${Math.abs(delta)}m)</span>`;
+      } else if (delta > 0) {
+        deltaHtml = `<span class="ds-delta ds-delta--slow">(+${delta}m)</span>`;
+      } else {
+        deltaHtml = `<span class="ds-delta ds-delta--flat">(on est.)</span>`;
+      }
+    }
+    statEl.innerHTML =
+      `<strong>${esc(actualTxt)}</strong>` +
+      `<span>· ${esc(estPrefix)} ${esc(estHuman)}</span>` +
+      deltaHtml;
+    return;
+  }
+
+  if (displayPt.past && displayPt.actualClosed) {
+    const routeTxt = displayPt.actualRoute || vm.resort.corridorId;
+    statEl.innerHTML =
+      `<strong>Closed on ${esc(routeTxt)}</strong>` +
+      `<span>· est. ${esc(displayPt.durationHuman)}</span>`;
+    return;
+  }
+
   const ptConf = Math.round(displayPt.confidence ?? vm.confidencePct);
   const ptTier = ptConf >= 70 ? 'high' : ptConf >= 45 ? 'mid' : 'low';
   const dotCls =
@@ -237,16 +274,26 @@ function renderConfidence(vm, activePt) {
   const txt = document.getElementById('ds-conf-text');
   const alertEl = document.getElementById('ds-alert-text');
 
-  const confPct = Math.round(activePt?.confidence ?? vm.confidencePct);
-  const confTier = confPct >= 70 ? 'high' : confPct >= 45 ? 'mid' : 'low';
+  const viewingObserved = Boolean(activePt?.past && (Number.isFinite(activePt.actualS) || activePt.actualClosed));
+  if (viewingObserved) {
+    const hasCov = Number.isFinite(activePt.actualCovPct);
+    const covPct = hasCov ? Math.round(activePt.actualCovPct) : 100;
+    bar.value = covPct;
+    bar.classList.remove('ds-hairline--mid', 'ds-hairline--low');
+    if (hasCov && covPct < 80) bar.classList.add('ds-hairline--mid');
+    txt.textContent = hasCov ? `CDOT radar · ${covPct}% measured` : 'CDOT radar';
+  } else {
+    const confPct = Math.round(activePt?.confidence ?? vm.confidencePct);
+    const confTier = confPct >= 70 ? 'high' : confPct >= 45 ? 'mid' : 'low';
 
-  bar.value = confPct;
-  bar.classList.remove('ds-hairline--mid', 'ds-hairline--low');
-  if (confTier === 'mid') bar.classList.add('ds-hairline--mid');
-  if (confTier === 'low') bar.classList.add('ds-hairline--low');
+    bar.value = confPct;
+    bar.classList.remove('ds-hairline--mid', 'ds-hairline--low');
+    if (confTier === 'mid') bar.classList.add('ds-hairline--mid');
+    if (confTier === 'low') bar.classList.add('ds-hairline--low');
 
-  const sourceTag = vm.resort.dataQuality === 'low_unmeasured' ? 'Baseline + NWS' : 'CDOT + NWS';
-  txt.textContent = `${confPct}% · ${sourceTag}`;
+    const sourceTag = vm.resort.dataQuality === 'low_unmeasured' ? 'Baseline + NWS' : 'CDOT + NWS';
+    txt.textContent = `${confPct}% · ${sourceTag}`;
+  }
 
   const hourAlert = resolveHourAlert(vm, activePt);
   alertEl.className = '';

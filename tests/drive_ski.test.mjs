@@ -28,6 +28,7 @@ import {
 } from '../js/view_model.js';
 import { looksLikeStreetQuery, searchLocalPlaces } from '../js/places_search.js';
 import { buildCorridorSegments, extractRoadPills } from '../js/why_sheet.js';
+import { buildWaveCurveSvg } from '../js/curve.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -485,6 +486,106 @@ test('why_sheet slices live I-70 zones cleanly to resort exit and ranks warnings
     { hour: 8, closed: false, candidates: [], tempC: -5.0, snowMmH: 0 },
   );
   assert.equal(tomPills.some((p) => /Traction|Chain|Closure/.test(p.text)), false);
+});
+
+test('observed actuals resolve door-to-door per geohash and render Option 3 solid reality + forecast ghost', () => {
+  const feeders = makeSyntheticFeeders();
+  const feed = makeSyntheticResortFeed({
+    route_days: [
+      {
+        date: '2026-12-06',
+        day_label: 'Sun Dec 06',
+        horizon_days: 0,
+        day_kind: 'weekend',
+        is_holiday: false,
+        wb: {
+          g_i70_morrison: {
+            route: 'I-70 Floyd Hill',
+            dist_m: 108400,
+            hours: [
+              { h: 5, m_s: 5800, lo_s: 5400, hi_s: 6300, d_m: 26, st: 'CONGESTED', cl: false, cf: 90, sn: 2, tc: -10, r: 'snow', past: true, act_s: 5200, act_st: 'settled', act_cov: 96 },
+              { h: 6, m_s: 7200, lo_s: 6700, hi_s: 7800, d_m: 49, st: 'CONGESTED', cl: false, cf: 90, sn: 3, tc: -11, r: 'peak', past: true, act_s: 5100, act_st: 'settled', act_cov: 96 },
+              { h: 7, m_s: 9000, lo_s: 8400, hi_s: 9800, d_m: 90, st: 'CLOSED', cl: true, cf: 45, sn: 4, tc: -11, r: 'closed', past: true, act_s: 6200, act_st: 'inflight', act_cov: 82 },
+              { h: 8, m_s: 9000, lo_s: 8400, hi_s: 9800, d_m: 90, st: 'CLOSED', cl: true, cf: 45, sn: 4, tc: -11, r: 'closed', past: false },
+              { h: 9, m_s: 6600, lo_s: 6100, hi_s: 7200, d_m: 40, st: 'CONGESTED', cl: false, cf: 88, sn: 2, tc: -10, r: 'snow', past: false },
+            ],
+          },
+          g_us285_morrison: {
+            route: 'US-285 Hoosier',
+            dist_m: 131200,
+            hours: [
+              { h: 5, m_s: 6900, lo_s: 6500, hi_s: 7400, d_m: 10, st: 'OPEN', cl: false, cf: 75, sn: 2, tc: -10, r: 'snow', past: true },
+              { h: 6, m_s: 7500, lo_s: 7100, hi_s: 8000, d_m: 20, st: 'SLOW', cl: false, cf: 75, sn: 3, tc: -11, r: 'snow', past: true },
+              { h: 7, m_s: 7800, lo_s: 7300, hi_s: 8400, d_m: 28, st: 'SLOW', cl: false, cf: 54, sn: 4, tc: -11, r: 'detour', past: true },
+              { h: 8, m_s: 7800, lo_s: 7300, hi_s: 8400, d_m: 28, st: 'SLOW', cl: false, cf: 54, sn: 4, tc: -11, r: 'detour', past: false },
+              { h: 9, m_s: 7500, lo_s: 7100, hi_s: 8000, d_m: 20, st: 'SLOW', cl: false, cf: 75, sn: 2, tc: -10, r: 'snow', past: false },
+            ],
+          },
+        },
+        eb: {},
+      },
+    ],
+  });
+
+  const denverHash = encodeGeohash(40.0, -104.8, 6);
+  const vm = buildTripViewModel({ resortFeed: feed, feeders, geohash: denverHash, dir: 'wb', dateIso: '2026-12-06' });
+  const i70FeederS = interpFeeders(feeders, vm.origin.lat, vm.origin.lon).g_i70_morrison.feederS;
+  assert.equal(vm.hasObservedActuals, true);
+
+  const h5 = vm.hourly.find((h) => h.hour === 5);
+  const h6 = vm.hourly.find((h) => h.hour === 6);
+  const h7 = vm.hourly.find((h) => h.hour === 7);
+  const h8 = vm.hourly.find((h) => h.hour === 8);
+
+  // 5a & 6a: door-to-door actualS = feederS + act_s
+  assert.equal(h5.actualS, i70FeederS + 5200);
+  assert.equal(h5.actualState, 'settled');
+  assert.equal(h5.actualCovPct, 96);
+  assert.equal(h6.actualS, i70FeederS + 5100);
+  assert.equal(h6.actualDeltaMin, -35); // (feeder+5100) vs (feeder+7200) = -2100s = -35m
+  // 7a: winning forecast detoured to US-285, yet I-70 observed inflight actual is surfaced honestly without bogus cross-route delta
+  assert.equal(h7.routeShort, 'US-285');
+  assert.equal(h7.actualS, i70FeederS + 6200);
+  assert.equal(h7.actualState, 'inflight');
+  assert.equal(h7.actualRoute, 'I-70');
+  assert.equal(h7.actualMatchesWin, false);
+  assert.equal(h7.actualForecastRoute, 'US-285');
+  assert.equal(h7.actualDeltaMin, null);
+  assert.equal(h6.actualMatchesWin, true);
+  // Detour pill suppressed when inspecting observed past hour 7a, active on upcoming 8a
+  assert.equal(resolveDetourNotice(vm, h7), null);
+  assert.ok(resolveDetourNotice(vm, h8));
+  assert.equal(h8.actualS, null);
+
+  // Default state (selected 8a): Option 3 solid slate observed past + dashed forecast ghost + micro-key
+  const defRes = buildWaveCurveSvg({ vm, activePt: h8, isScrubbed: false });
+  assert.equal(defRes.hasObserved, true);
+  assert.match(defRes.svg, /height="194"/);
+  assert.match(defRes.svg, /id="dsClipPast"/);
+  assert.match(defRes.svg, /stroke="#334155" stroke-width="3\.0"/);
+  assert.match(defRes.svg, /stroke-dasharray="4 3\.5"/);
+  assert.match(defRes.svg, />Observed</);
+  assert.match(defRes.svg, />Forecast</);
+  assert.match(defRes.svg, new RegExp(`${formatDurationHuman(h6.actualS)} actual`));
+  assert.doesNotMatch(defRes.svg, />Now</); // suppressed because selector sits on 8a boundary!
+
+  // Scrubbed to past 6a: solid slate dot on observed + hollow reference ring on forecast + Now divider + no colliding 6a label
+  const scrubRes = buildWaveCurveSvg({ vm, activePt: h6, isScrubbed: true });
+  assert.match(scrubRes.svg, /r="7\.5" fill="#334155"/);
+  assert.match(scrubRes.svg, /r="5\.5" fill="#faf9f6"/);
+  assert.match(scrubRes.svg, />Now</);
+  assert.doesNotMatch(scrubRes.svg, new RegExp(`${formatDurationHuman(h6.actualS)} actual`));
+  assert.doesNotMatch(scrubRes.svg, /\u2014/);
+
+  // Unmeasured/Tomorrow curve (no actuals): compact 178px SVG with zero Observed key or clip split
+  const noObsFeed = makeSyntheticResortFeed();
+  const vmTmrw = buildTripViewModel({ resortFeed: noObsFeed, feeders, geohash: denverHash, dir: 'wb', dateIso: '2026-12-06' });
+  assert.equal(vmTmrw.hasObservedActuals, false);
+  const plainRes = buildWaveCurveSvg({ vm: vmTmrw, activePt: vmTmrw.hourly[0], isScrubbed: false });
+  assert.equal(plainRes.hasObserved, false);
+  assert.match(plainRes.svg, /height="178"/);
+  assert.doesNotMatch(plainRes.svg, /dsClipPast/);
+  assert.doesNotMatch(plainRes.svg, />Observed</);
 });
 
 test('public repository files contain zero em-dashes, PII, or banned vendor names', () => {

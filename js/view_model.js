@@ -341,6 +341,7 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta) {
     for (const row of gwBlock.hours) {
       if (!byHour.has(row.h)) byHour.set(row.h, []);
       const totalS = Math.round(f.feederS + row.m_s);
+      const actualS = Number.isFinite(row.act_s) && row.act_s > 0 ? Math.round(f.feederS + row.act_s) : null;
       byHour.get(row.h).push({
         gateway: gwId,
         route: gwBlock.route,
@@ -358,6 +359,10 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta) {
         tempC: Number.isFinite(row.tc) ? row.tc : null,
         reason: row.r || '',
         past: Boolean(row.past),
+        actualS,
+        actualState: row.act_st === 'settled' || row.act_st === 'inflight' ? row.act_st : null,
+        actualCovPct: Number.isFinite(row.act_cov) ? Math.round(row.act_cov) : null,
+        actualClosed: Boolean(row.act_cl),
       });
     }
   }
@@ -375,6 +380,23 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta) {
     const win = ranked[0];
     const alt = ranked[1] || closedTail[0] || null;
     const parts = formatHourParts(hr);
+
+    let obsCand = null;
+    if (win.past) {
+      obsCand =
+        (Number.isFinite(win.actualS) ? win : null) ||
+        allRanked.find((c) => Number.isFinite(c.actualS)) ||
+        (win.actualClosed ? win : null) ||
+        allRanked.find((c) => c.actualClosed) ||
+        null;
+    }
+    const actualS = obsCand && Number.isFinite(obsCand.actualS) ? obsCand.actualS : null;
+    const actualClosed = Boolean(obsCand?.actualClosed && actualS === null);
+    const actualMatchesWin = Boolean(obsCand && obsCand.gateway === win.gateway);
+    const compareToObs = Boolean(obsCand && !obsCand.closed);
+    const actualForecastS = compareToObs ? obsCand.totalS : win.totalS;
+    const actualForecastHuman = compareToObs ? obsCand.durationHuman : win.durationHuman;
+    const actualForecastRoute = compareToObs ? obsCand.routeShort : win.routeShort;
 
     return {
       hour: hr,
@@ -397,6 +419,17 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta) {
       tempC: win.tempC,
       reason: win.reason,
       past: win.past,
+      actualS,
+      actualHuman: actualS !== null ? formatDurationHuman(actualS) : null,
+      actualState: actualS !== null ? (obsCand?.actualState || 'settled') : null,
+      actualCovPct: obsCand?.actualCovPct ?? null,
+      actualRoute: obsCand ? obsCand.routeShort : null,
+      actualMatchesWin,
+      actualForecastS: actualS !== null ? actualForecastS : null,
+      actualForecastHuman: actualS !== null ? actualForecastHuman : null,
+      actualForecastRoute: actualS !== null ? actualForecastRoute : null,
+      actualDeltaMin: actualS !== null && compareToObs ? Math.round((actualS - actualForecastS) / 60) : null,
+      actualClosed,
       candidates: allRanked,
     };
   });
@@ -428,6 +461,7 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta) {
     reason: ref?.reason || '',
     strategyOptions: options,
     hourly,
+    hasObservedActuals: hourly.some((h) => h.past && Number.isFinite(h.actualS)),
     adaptiveMode: 'osrm_multi_gateway',
   };
 }
@@ -465,6 +499,17 @@ function solveFallbackFromHubSummary(resortFeed, dayMeta, dir, hubId) {
       tempC: Number.isFinite(pt.temp_c) ? pt.temp_c : null,
       reason: pt.reason || '',
       past: Boolean(pt.past),
+      actualS: null,
+      actualHuman: null,
+      actualState: null,
+      actualCovPct: null,
+      actualRoute: null,
+      actualMatchesWin: false,
+      actualForecastS: null,
+      actualForecastHuman: null,
+      actualForecastRoute: null,
+      actualDeltaMin: null,
+      actualClosed: false,
       candidates: [],
     };
   });
@@ -490,6 +535,7 @@ function solveFallbackFromHubSummary(resortFeed, dayMeta, dir, hubId) {
       savesMin: val.saves_min_vs_close ?? null,
     })),
     hourly,
+    hasObservedActuals: false,
     adaptiveMode: 'hub_fallback',
   };
 }
@@ -539,6 +585,7 @@ export function hasPrimaryClosureAtHour(vm, activePt) {
 
 export function resolveDetourNotice(vm, activePt) {
   if (!vm || !activePt || activePt.closed) return null;
+  if (activePt.past && Number.isFinite(activePt.actualS)) return null;
   const cid = vm.resort?.corridorId;
   if (isPrimaryCorridorCandidate(activePt, cid)) return null;
   const closedPrimary = (activePt.candidates || []).find(

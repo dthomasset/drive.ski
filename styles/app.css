@@ -231,6 +231,11 @@ html, body {
 }
 .ds-axis-btn--on { color: var(--green); font-weight: 700; }
 .ds-axis-btn--past { opacity: 0.45; }
+.ds-axis-btn--past.ds-axis-btn--on { color: #334155; opacity: 1; }
+.ds-delta { font-weight: 600; }
+.ds-delta--fast { color: var(--green); }
+.ds-delta--slow { color: var(--red); }
+.ds-delta--flat { color: var(--muted); }
 
 .ds-conf-section { padding: 26px 26px 0; display: flex; flex-direction: column; gap: 8px; }
 .ds-hairline {

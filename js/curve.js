@@ -1,5 +1,10 @@
 /**
  * drive.ski - Bare Edge-to-Edge Interactive Curve Renderer (Hybrid A)
+ *
+ * When earlier departures on Today carry CDOT Wavetronix radar actuals, renders
+ * observed reality as the solid slate curve in the past with the pre-departure
+ * forecast ghosted quietly behind it, while the vivid colored forecast continues
+ * forward from Now.
  */
 
 function esc(str) {
@@ -40,24 +45,65 @@ function buildSmoothCurvePath(pts, yTop, yBot) {
   return d;
 }
 
-export function renderWaveCurve({ host, axis, vm, activePt, isScrubbed, onSelectHour }) {
-  const hourly = vm.hourly || [];
+function buildSegmentPath(pts, idx, yTop, yBot) {
+  const clampY = (y) => Math.max(yTop - 2, Math.min(yBot + 2, y));
+  const p0 = pts[Math.max(0, idx - 1)];
+  const p1 = pts[idx];
+  const p2 = pts[idx + 1];
+  const p3 = pts[Math.min(pts.length - 1, idx + 2)];
+  const t = 0.22;
+  const cp1x = p1.x + (p2.x - p0.x) * t;
+  const cp1y = clampY(p1.y + (p2.y - p0.y) * t);
+  const cp2x = p2.x - (p3.x - p1.x) * t;
+  const cp2y = clampY(p2.y - (p3.y - p1.y) * t);
+  return `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+}
+
+function groupContiguousObserved(pts) {
+  const runs = [];
+  let cur = [];
+  for (const p of pts) {
+    if (p.past && p.actY !== null) {
+      cur.push({
+        x: p.x,
+        y: p.actY,
+        fcY: p.y,
+        hour: p.hour,
+        actualS: p.actualS,
+        actualHuman: p.actualHuman,
+        actualState: p.actualState,
+      });
+    } else if (cur.length > 0) {
+      runs.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length > 0) runs.push(cur);
+  return runs;
+}
+
+export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
+  const hourly = vm?.hourly || [];
   if (hourly.length === 0) {
-    host.innerHTML = '';
-    axis.innerHTML = '';
-    return [];
+    return { svg: '', pts: [], hasObserved: false };
   }
 
+  const hasObserved = hourly.some((h) => h.past && Number.isFinite(h.actualS));
   const W = 412;
-  const H = 178;
+  const H = hasObserved ? 194 : 178;
   const padX = 26;
-  const yTop = 36;
-  const yBot = 148;
-  const yBase = 166;
+  const yTop = hasObserved ? 50 : 36;
+  const yBot = hasObserved ? 158 : 148;
+  const yBase = hasObserved ? 176 : 166;
 
-  const durs = hourly.map((h) => h.durationS);
-  const minDur = Math.min(...durs);
-  const maxDur = Math.max(...durs);
+  const allDurs = hourly.map((h) => h.durationS);
+  if (hasObserved) {
+    for (const h of hourly) {
+      if (h.past && Number.isFinite(h.actualS)) allDurs.push(h.actualS);
+    }
+  }
+  const minDur = Math.min(...allDurs);
+  const maxDur = Math.max(...allDurs);
   const span = Math.max(1200, maxDur - minDur);
 
   const pts = hourly.map((h, i) => {
@@ -65,7 +111,11 @@ export function renderWaveCurve({ host, axis, vm, activePt, isScrubbed, onSelect
     const x = padX + frac * (W - padX * 2);
     const norm = (h.durationS - minDur) / span;
     const y = yBot - norm * (yBot - yTop);
-    return { ...h, x, y, frac };
+    const actY =
+      hasObserved && h.past && Number.isFinite(h.actualS)
+        ? yBot - ((h.actualS - minDur) / span) * (yBot - yTop)
+        : null;
+    return { ...h, x, y, actY, frac };
   });
 
   const lineD = buildSmoothCurvePath(pts, yTop, yBot);
@@ -81,39 +131,185 @@ export function renderWaveCurve({ host, axis, vm, activePt, isScrubbed, onSelect
     })
     .join('');
 
+  const selPt = activePt ? pts.find((p) => p.hour === activePt.hour) : null;
+  const selIsPastObs = Boolean(hasObserved && selPt && selPt.past && selPt.actY !== null);
+  const obsPts = pts.filter((p) => p.past && p.actY !== null);
+
   let peakMarkup = '';
-  if (maxDur - minDur >= 300) {
-    const peakPt = pts.reduce((best, p) => (p.durationS > best.durationS ? p : best), pts[0]);
-    const px = Math.max(44, Math.min(W - 44, peakPt.x));
-    const py = Math.max(17, peakPt.y - 12);
+  const forecastRange = Math.max(...pts.map((p) => p.durationS)) - Math.min(...pts.map((p) => p.durationS));
+  if (forecastRange >= 300 || (hasObserved && maxDur - minDur >= 300)) {
+    const futurePts = pts.filter((p) => !p.past);
+    let peakPt = pts.reduce((best, p) => (p.durationS > best.durationS ? p : best), pts[0]);
+    let px = Math.max(44, Math.min(W - 44, peakPt.x));
+    let py = Math.max(hasObserved ? 35 : 17, peakPt.y - 12);
+
+    if (hasObserved) {
+      const obsAboveNearPeak = obsPts.some((o) => Math.abs(o.x - px) < 44 && o.actY < peakPt.y + 10);
+      if (obsAboveNearPeak && futurePts.length > 0) {
+        peakPt = futurePts.reduce((best, p) => (p.durationS > best.durationS ? p : best), futurePts[0]);
+        px = Math.max(44, Math.min(W - 44, peakPt.x + 18));
+        py = Math.max(35, peakPt.y - 12);
+      }
+    }
     const peakFill = peakPt.delayMin >= 30 ? '#b91c1c' : '#b45309';
     peakMarkup = `<text x="${px.toFixed(1)}" y="${py.toFixed(1)}" text-anchor="middle" fill="${peakFill}" font-size="11.5" font-weight="600">${esc(peakPt.durationHuman)}</text>`;
   }
 
-  const selPt = activePt ? pts.find((p) => p.hour === activePt.hour) : null;
-  const markerColor = selPt && isScrubbed && selPt.delayMin >= 33 ? '#dc2626' : '#0f766e';
-  const markerMarkup = selPt
-    ? `<line x1="${selPt.x.toFixed(1)}" y1="28" x2="${selPt.x.toFixed(1)}" y2="${yBase}" stroke="${markerColor}" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.6"/>` +
-      `<circle cx="${selPt.x.toFixed(1)}" cy="${selPt.y.toFixed(1)}" r="7.5" fill="${markerColor}" stroke="#faf9f6" stroke-width="3"/>`
-    : '';
+  let defsExtra = '';
+  let bodyMarkup = '';
 
-  host.innerHTML =
-    `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Hourly drive time curve">` +
+  if (!hasObserved) {
+    bodyMarkup =
+      `<path d="${areaD}" fill="url(#dsFill)"/>` +
+      `<path d="${lineD}" fill="none" stroke="url(#dsStroke)" stroke-width="3.5" stroke-linecap="round"/>` +
+      peakMarkup;
+  } else {
+    const firstFutureIdx = pts.findIndex((p) => !p.past);
+    const splitX = firstFutureIdx >= 0 ? pts[firstFutureIdx].x : W;
+    defsExtra =
+      `<clipPath id="dsClipPast"><rect x="0" y="0" width="${splitX.toFixed(1)}" height="${H}"/></clipPath>` +
+      `<clipPath id="dsClipFuture"><rect x="${splitX.toFixed(1)}" y="0" width="${Math.max(0, W - splitX).toFixed(1)}" height="${H}"/></clipPath>`;
+
+    // 1. Ghosted original forecast behind past hours
+    let layers =
+      `<g clip-path="url(#dsClipPast)">` +
+      `<path d="${lineD}" fill="none" stroke="url(#dsStroke)" stroke-width="1.8" stroke-dasharray="4 3.5" stroke-linecap="round" opacity="0.44"/>` +
+      `</g>`;
+
+    // 2. Solid slate observed reality for contiguous measured past runs
+    const runs = groupContiguousObserved(pts);
+    for (const run of runs) {
+      if (run.length >= 2) {
+        const obsD = buildSmoothCurvePath(run, yTop, yBot);
+        const obsAreaD = `${obsD} L ${run[run.length - 1].x.toFixed(1)} ${yBase} L ${run[0].x.toFixed(1)} ${yBase} Z`;
+        layers += `<path d="${obsAreaD}" fill="#475569" opacity="0.08"/>`;
+        for (let i = 0; i < run.length - 1; i += 1) {
+          const segD = buildSegmentPath(run, i, yTop, yBot);
+          const touchesInflight = run[i].actualState === 'inflight' || run[i + 1].actualState === 'inflight';
+          if (touchesInflight) {
+            layers += `<path d="${segD}" fill="none" stroke="#475569" stroke-width="2.4" stroke-dasharray="4 3" stroke-linecap="round" opacity="0.68"/>`;
+          } else {
+            layers += `<path d="${segD}" fill="none" stroke="#334155" stroke-width="3.0" stroke-linecap="round"/>`;
+          }
+        }
+      }
+      for (const o of run) {
+        if (o.actualState === 'inflight') {
+          layers += `<circle cx="${o.x.toFixed(1)}" cy="${o.y.toFixed(1)}" r="3.4" fill="#faf9f6" stroke="#475569" stroke-width="1.8"/>`;
+        } else {
+          layers += `<circle cx="${o.x.toFixed(1)}" cy="${o.y.toFixed(1)}" r="3.5" fill="#334155" stroke="#faf9f6" stroke-width="1.8"/>`;
+        }
+      }
+    }
+
+    // 3. Quiet inline value label on latest settled (or latest observed) point, placed on open side of curve
+    const settledPts = obsPts.filter((p) => p.actualState !== 'inflight');
+    const anchorPt = settledPts.length > 0 ? settledPts[settledPts.length - 1] : obsPts[obsPts.length - 1];
+    if (anchorPt && !(selIsPastObs && selPt && selPt.hour === anchorPt.hour)) {
+      const ancIdx = obsPts.indexOf(anchorPt);
+      const prevObs = ancIdx > 0 ? obsPts[ancIdx - 1] : null;
+      const nextObs = ancIdx >= 0 && ancIdx < obsPts.length - 1 ? obsPts[ancIdx + 1] : null;
+      const slowerThanForecast = anchorPt.actY < anchorPt.y;
+      const risingIntoAnchor = Boolean(prevObs && prevObs.actY > anchorPt.actY + 6 && !nextObs);
+      const roomAboveUnderForecast = anchorPt.actY - anchorPt.y >= 24 && anchorPt.actY >= 46;
+      const placeAbove = slowerThanForecast || (risingIntoAnchor && roomAboveUnderForecast);
+
+      const lblY = placeAbove
+        ? Math.max(32, anchorPt.actY - (slowerThanForecast ? 13 : 11))
+        : Math.min(yBase - 2, anchorPt.actY + 15.5);
+      const nudgeLeft = slowerThanForecast && nextObs && nextObs.actY < anchorPt.actY;
+      const lblX = Math.max(54, Math.min(W - 54, nudgeLeft ? anchorPt.x - 10 : anchorPt.x));
+      const suffix = anchorPt.actualState === 'inflight' ? ' en route' : ' actual';
+      layers +=
+        `<text x="${lblX.toFixed(1)}" y="${lblY.toFixed(1)}" text-anchor="middle" fill="#334155" ` +
+        `font-size="10.5" font-weight="600" paint-order="stroke" stroke="#faf9f6" stroke-width="3.5" stroke-linejoin="round">${esc(anchorPt.actualHuman + suffix)}</text>`;
+    }
+
+    // 4. Vivid colored forecast from Now forward
+    if (firstFutureIdx >= 0) {
+      layers +=
+        `<g clip-path="url(#dsClipFuture)">` +
+        `<path d="${areaD}" fill="url(#dsFill)"/>` +
+        `<path d="${lineD}" fill="none" stroke="url(#dsStroke)" stroke-width="3.5" stroke-linecap="round"/>` +
+        `</g>`;
+
+      // Quiet "Now" divider only when active selector is not already sitting on splitX
+      if (!selPt || Math.abs(selPt.x - splitX) > 24) {
+        layers +=
+          `<line x1="${splitX.toFixed(1)}" y1="35" x2="${splitX.toFixed(1)}" y2="${yBase}" ` +
+          `stroke="#9ca3af" stroke-width="1" stroke-dasharray="2 3" opacity="0.45"/>` +
+          `<text x="${splitX.toFixed(1)}" y="28" text-anchor="middle" fill="#9ca3af" ` +
+          `font-size="9.5" font-weight="600">Now</text>`;
+      }
+    }
+
+    // 5. Borderless top-left micro-key tucked cleanly in the upper band (y=11)
+    layers +=
+      `<g opacity="0.82" font-size="10.5" font-weight="500" fill="#6b7280">` +
+      `<line x1="26" y1="11" x2="38" y2="11" stroke="#334155" stroke-width="2.5" stroke-linecap="round"/>` +
+      `<text x="43" y="14.5">Observed</text>` +
+      `<line x1="103" y1="11" x2="115" y2="11" stroke="#d97706" stroke-width="1.8" stroke-dasharray="3 2.5"/>` +
+      `<text x="120" y="14.5">Forecast</text>` +
+      `</g>`;
+
+    bodyMarkup = layers + peakMarkup;
+  }
+
+  let markerMarkup = '';
+  const lineTopY = hasObserved ? 34 : 28;
+  if (selPt) {
+    if (selIsPastObs) {
+      markerMarkup =
+        `<line x1="${selPt.x.toFixed(1)}" y1="${lineTopY}" x2="${selPt.x.toFixed(1)}" y2="${yBase}" stroke="#475569" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.55"/>` +
+        `<circle cx="${selPt.x.toFixed(1)}" cy="${selPt.y.toFixed(1)}" r="5.5" fill="#faf9f6" stroke="${pointColor(selPt).stroke}" stroke-width="2" opacity="0.80"/>` +
+        `<circle cx="${selPt.x.toFixed(1)}" cy="${selPt.actY.toFixed(1)}" r="7.5" fill="#334155" stroke="#faf9f6" stroke-width="3"/>`;
+    } else {
+      const markerColor = isScrubbed && selPt.delayMin >= 33 ? '#dc2626' : '#0f766e';
+      markerMarkup =
+        `<line x1="${selPt.x.toFixed(1)}" y1="${lineTopY}" x2="${selPt.x.toFixed(1)}" y2="${yBase}" stroke="${markerColor}" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.6"/>` +
+        `<circle cx="${selPt.x.toFixed(1)}" cy="${selPt.y.toFixed(1)}" r="7.5" fill="${markerColor}" stroke="#faf9f6" stroke-width="3"/>`;
+    }
+  }
+
+  const ariaLabel = hasObserved
+    ? 'Hourly drive time curve with solid observed actuals for earlier departures and forecast curve ahead'
+    : 'Hourly drive time curve';
+
+  const svg =
+    `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${ariaLabel}">` +
     `<defs>` +
     `<linearGradient id="dsFill" x1="0" y1="0" x2="1" y2="0">${fillStops}</linearGradient>` +
     `<linearGradient id="dsStroke" x1="0" y1="0" x2="1" y2="0">${strokeStops}</linearGradient>` +
+    defsExtra +
     `</defs>` +
-    `<path d="${areaD}" fill="url(#dsFill)"/>` +
-    `<path d="${lineD}" fill="none" stroke="url(#dsStroke)" stroke-width="3.5" stroke-linecap="round"/>` +
-    peakMarkup +
+    bodyMarkup +
     markerMarkup +
     `</svg>`;
+
+  return { svg, pts, hasObserved };
+}
+
+export function renderWaveCurve({ host, axis, vm, activePt, isScrubbed, onSelectHour }) {
+  const { svg, pts } = buildWaveCurveSvg({ vm, activePt, isScrubbed });
+  if (pts.length === 0) {
+    host.innerHTML = '';
+    axis.innerHTML = '';
+    return [];
+  }
+
+  host.innerHTML = svg;
+  const selPt = activePt ? pts.find((p) => p.hour === activePt.hour) : null;
 
   axis.innerHTML = pts
     .map((p) => {
       const isOn = selPt && p.hour === selPt.hour;
       const cls = `ds-axis-btn${isOn ? ' ds-axis-btn--on' : ''}${p.past ? ' ds-axis-btn--past' : ''}`;
-      return `<button type="button" class="${cls}" data-hour="${p.hour}" aria-label="Leave at ${esc(p.label)} (${esc(p.durationHuman)})">${esc(p.shortAxis)}</button>`;
+      let detail = p.durationHuman;
+      if (p.past && p.actualHuman) {
+        const tag = p.actualState === 'inflight' ? 'en route' : 'actual';
+        detail = `${p.actualHuman} ${tag}, forecast ${p.durationHuman}`;
+      }
+      return `<button type="button" class="${cls}" data-hour="${p.hour}" aria-label="Leave at ${esc(p.label)} (${esc(detail)})">${esc(p.shortAxis)}</button>`;
     })
     .join('');
 
