@@ -354,19 +354,22 @@ html, body {
 .ds-seg--flow { background: #10b981; }
 .ds-seg--slow { background: #f59e0b; }
 .ds-seg--stop { background: #dc2626; }
+.ds-seg--muted { background: #cbd5e1; }
 
 .ds-zones { margin-top: 10px; display: flex; flex-direction: column; gap: 7px; }
 .ds-zone-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13.5px; }
-.ds-zone-name { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); font-weight: 600; }
-.ds-zone-mp { font-weight: 400; color: var(--muted); font-size: 12px; }
+.ds-zone-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink); font-weight: 600; }
+.ds-zone-mp { font-weight: 400; color: var(--muted); font-size: 12px; white-space: nowrap; flex-shrink: 0; }
 .ds-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
 .ds-dot--stop { background: #dc2626; }
 .ds-dot--slow { background: #f59e0b; }
 .ds-dot--flow { background: #10b981; }
+.ds-dot--muted { background: #94a3b8; }
 .ds-zone-val { font-weight: 600; text-align: right; font-size: 13px; white-space: nowrap; }
 .ds-zone-val--stop { color: var(--red); }
 .ds-zone-val--slow { color: var(--amber); }
 .ds-zone-val--flow { color: var(--green); }
+.ds-zone-val--muted { color: var(--muted); }
 
 .ds-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .ds-pill {
@@ -537,8 +540,49 @@ html, body {
   padding: 9px 11px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   font-size: 12.5px;
+}
+.ds-section-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding-top: 8px;
+}
+.ds-pm-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.ds-pm-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(184, 134, 43, 0.14);
+  color: #7c5812;
+  white-space: nowrap;
+}
+.ds-pm-tag--ok {
+  background: rgba(27, 94, 58, 0.12);
+  color: var(--green);
+}
+.ds-pm-tag--alert {
+  background: rgba(185, 28, 28, 0.12);
+  color: #991b1b;
+}
+.ds-pm-meta {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+.ds-pm-expl {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
 }
 .ds-links-row { font-family: var(--font-mono); font-size: 11.5px; display: flex; flex-wrap: wrap; gap: 10px; padding-top: 6px; }
 .ds-links-row a { color: var(--green); text-decoration: none; }

@@ -408,6 +408,7 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta) {
       loS: win.loS,
       hiS: win.hiS,
       distMi: win.distMi,
+      gateway: win.gateway,
       route: win.route,
       routeShort: win.routeShort,
       altRoute: alt ? alt.route : null,
@@ -679,6 +680,7 @@ export function buildTripViewModel({ resortFeed, feeders = null, geohash = DEFAU
       corridorId: resortFeed.resort.corridor_id,
       escapeNote: resortFeed.resort.escape_note || '',
       dataQuality: prov.data_quality || 'high',
+      trafficModel: prov.traffic_model || '',
       caveat: prov.caveat || '',
       liftOpen: resortFeed.resort.lift_open || '',
       liftClose: resortFeed.resort.lift_close || '',
@@ -694,5 +696,6 @@ export function buildTripViewModel({ resortFeed, feeders = null, geohash = DEFAU
     alertTone: alert.tone,
     activeAlerts: resortFeed.active_alerts || [],
     liveCorridor: resortFeed.live_corridor?.[dir] || null,
+    liveRoutes: resortFeed.live_routes?.[dir] || null,
   };
 }

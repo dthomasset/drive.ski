@@ -291,7 +291,12 @@ function renderConfidence(vm, activePt) {
     if (confTier === 'mid') bar.classList.add('ds-hairline--mid');
     if (confTier === 'low') bar.classList.add('ds-hairline--low');
 
-    const sourceTag = vm.resort.dataQuality === 'low_unmeasured' ? 'Baseline + NWS' : 'CDOT + NWS';
+    const sourceTag =
+      vm.resort.trafficModel === 'live_virtual_detectors_only'
+        ? 'Live flow + NWS'
+        : vm.resort.dataQuality === 'low_unmeasured'
+          ? 'Baseline + NWS'
+          : 'CDOT + NWS';
     txt.textContent = `${confPct}% · ${sourceTag}`;
   }
 
@@ -376,6 +381,26 @@ function renderPickers(vm) {
   }
 }
 
+function formatSignedMin(val) {
+  if (!Number.isFinite(val)) return '--';
+  const sign = val > 0 ? '+' : '';
+  return `${sign}${val.toFixed(1)}m`;
+}
+
+function renderPostmortemRow(title, meta, pm) {
+  const cause = pm?.cause_label || 'Postmortem';
+  const code = pm?.cause_code || '';
+  const pillCls = code === 'ON_TARGET' ? 'ds-pm-tag ds-pm-tag--ok' : (code === 'FALSE_CLOSURE_DETOUR' || code === 'MISSED_CLOSURE_OR_CRASH' ? 'ds-pm-tag ds-pm-tag--alert' : 'ds-pm-tag');
+  const expl = pm?.explanation ? `<span class="ds-pm-expl">${esc(pm.explanation)}</span>` : '';
+  return (
+    `<div class="ds-receipt-row">` +
+      `<div class="ds-pm-head"><strong>${esc(title)}</strong><span class="${pillCls}">${esc(cause)}</span></div>` +
+      `<span class="ds-pm-meta">${esc(meta)}</span>` +
+      expl +
+    `</div>`
+  );
+}
+
 async function renderReceiptsSheet() {
   const body = document.getElementById('ds-receipts-body');
   if (!body) return;
@@ -385,30 +410,104 @@ async function renderReceiptsSheet() {
     return;
   }
   const sum = receipts.summary || {};
+  const diag = receipts.postmortem_diagnostics || {};
+  const selfImp = receipts.self_improvement || null;
+  const hourly = receipts.hourly_postmortems || [];
   const graded = receipts.graded_receipts || [];
   const pending = receipts.pending_calls || [];
+  const bench = receipts.baseline_benchmark || null;
+
+  const scopeBadge = diag.scope === 'pre_fix_archive' ? ' (pre-fix archive)' : (sum.model_rev ? ` (build ${sum.model_rev})` : '');
   const head =
-    `<div class="ds-kv"><span>Graded forecasts</span><strong>${sum.graded_count ?? graded.length}</strong></div>` +
-    `<div class="ds-kv"><span>Pending calls</span><strong>${sum.pending_count ?? pending.length}</strong></div>` +
-    (Number.isFinite(sum.mae_min)
-      ? `<div class="ds-kv"><span>Mean abs error</span><strong>${sum.mae_min}m</strong></div>`
+    `<div class="ds-kv"><span>Mean abs error${esc(scopeBadge)}</span><strong>${Number.isFinite(sum.mae_min) ? esc(`+/- ${sum.mae_min.toFixed(1)} min`) : 'pending'}</strong></div>` +
+    (Number.isFinite(sum.mean_bias_min)
+      ? `<div class="ds-kv"><span>Signed bias</span><strong>${esc(`${formatSignedMin(sum.mean_bias_min)} (${sum.mean_bias_min < 0 ? 'ran high' : (sum.mean_bias_min > 0 ? 'ran low' : 'balanced')})`)}</strong></div>`
       : '') +
     (Number.isFinite(sum.within_15m_pct)
-      ? `<div class="ds-kv"><span>Within 15m accuracy</span><strong>${sum.within_15m_pct}%</strong></div>`
+      ? `<div class="ds-kv"><span>Within 15 min</span><strong>${esc(`${sum.within_15m_pct}%`)}</strong></div>`
+      : '') +
+    `<div class="ds-kv"><span>Postmortems logged</span><strong>${esc(`${sum.current_build_count ?? 0} current · ${sum.archive_count ?? 0} archive`)}</strong></div>` +
+    (sum.false_closure_count > 0
+      ? `<div class="ds-kv"><span>False closure alerts</span><strong>${esc(`${sum.false_closure_count}${diag.scope === 'pre_fix_archive' ? ' (pre-fix)' : ''}`)}</strong></div>`
       : '');
 
-  const rows = (graded.length > 0 ? graded.slice(0, 8) : pending.slice(0, 6)).map((item) => {
-    const title = item.label || `${item.slug} ${item.direction}`;
-    const detail = item.actual_mean_mph
-      ? `${item.target_date} · pred ${item.predicted_duration_human || '--'} vs radar ${Math.round(item.actual_mean_mph)} mph`
-      : `${item.target_date} · call ${item.best_window || '--'} (${item.verdict || 'pending'})`;
-    return `<div class="ds-receipt-row"><strong>${esc(title)}</strong><span>${esc(detail)}</span></div>`;
+  let selfImpHtml = '';
+  if (selfImp) {
+    const l1 = selfImp.loop1_calibration || {};
+    const l2 = selfImp.loop2_triage || {};
+    const gainTxt = Number.isFinite(l1.last_replay_mae_delta_min) ? ` · replay ${formatSignedMin(l1.last_replay_mae_delta_min)}` : '';
+    const l1Meta = `rev ${l1.cal_rev || 'base'} · overlap ${(l1.weather_otis_overlap_factor ?? 1).toFixed(2)}x · wx ${(l1.weather_delay_scale ?? 1).toFixed(2)}x · peak ${(l1.bpr_peak_scale ?? 1).toFixed(2)}x${gainTxt}`;
+    const l2Meta = `${l2.open_structural_issues ?? 0} open · ${l2.candidate_fixes_pending_review ?? 0} candidate fix · ${l2.auto_resolved_issues ?? 0} resolved`;
+    selfImpHtml =
+      `<div class="ds-section-label">Self-Improvement Loops</div>` +
+      `<div class="ds-receipt-row"><strong>Loop 1 · Bounded Bayesian Calibration</strong><span class="ds-pm-meta">${esc(l1Meta)}</span></div>` +
+      `<div class="ds-receipt-row"><strong>Loop 2 · Structural Triage</strong><span class="ds-pm-meta">${esc(l2Meta)}</span></div>`;
+  }
+
+  const tuning = (diag.tuning_recommendations || []).slice(0, 3);
+  const tuningHtml = tuning.length > 0
+    ? `<div class="ds-section-label">Tuning Signals</div>` +
+      `<div class="ds-note-box">${tuning.map((t) => `<div>• ${esc(t)}</div>`).join('')}</div>`
+    : '';
+
+  // Prioritize the currently selected resort so graph spikes are explained first.
+  const sortedHourly = [...hourly].sort((a, b) => {
+    const aMatch = a.slug === state.resort ? 0 : 1;
+    const bMatch = b.slug === state.resort ? 0 : 1;
+    return aMatch - bMatch;
   });
+  const hourlyHtml = sortedHourly.length > 0
+    ? `<div class="ds-section-label">Hourly Curve Postmortems</div>` +
+      sortedHourly.slice(0, 8).map((item) => {
+        const title = `${item.label || item.slug} · ${item.hour_label || `${item.hour}:00`}`;
+        const errPart = Number.isFinite(item.error_min) ? ` (${formatSignedMin(item.error_min)})` : '';
+        const mphPart = Number.isFinite(item.actual_mean_mph) ? ` · ${Math.round(item.actual_mean_mph)} mph` : '';
+        const meta = `${item.target_date} · pred ${item.predicted_human || '--'} vs actual ${item.actual_human || '--'}${errPart}${mphPart}`;
+        return renderPostmortemRow(title, meta, item.postmortem);
+      }).join('')
+    : '';
+
+  const gradedHtml = graded.length > 0
+    ? `<div class="ds-section-label">Graded Best-Window Calls</div>` +
+      graded.slice(0, 8).map((item) => {
+        const title = `${item.label || item.slug} (${item.freeze_tag || 'frozen'})`;
+        const predH = item.predicted_trunk_human || item.predicted_duration_human || '--';
+        const actH = item.actual_trunk_human || '--';
+        const errPart = Number.isFinite(item.error_min) ? ` (${formatSignedMin(item.error_min)})` : '';
+        const mphPart = Number.isFinite(item.actual_mean_mph) ? ` · ${Math.round(item.actual_mean_mph)} mph` : '';
+        const meta = `${item.target_date} ${item.best_window || ''} · pred ${predH} vs actual ${actH}${errPart}${mphPart}`;
+        return renderPostmortemRow(title, meta, item.postmortem);
+      }).join('')
+    : (pending.length > 0
+      ? `<div class="ds-section-label">Pending Frozen Calls</div>` +
+        pending.slice(0, 6).map((item) => {
+          const title = `${item.label || item.slug} (${item.freeze_tag || 'frozen'})`;
+          const meta = `${item.target_date} · call ${item.best_window || '--'} · pred ${item.predicted_trunk_human || '--'} (${item.verdict || 'pending'})`;
+          return `<div class="ds-receipt-row"><strong>${esc(title)}</strong><span class="ds-pm-meta">${esc(meta)}</span></div>`;
+        }).join('')
+      : '');
+
+  const matchups = bench?.radar_matchups || [];
+  const benchHtml = matchups.length > 0
+    ? `<div class="ds-section-label">Baseline Benchmark (CDOT Radar)</div>` +
+      matchups.map((m) => {
+        const name = m.label || 'CDOT OTIS Seasonal';
+        const detail = `Drive.Ski ${m.drive_ski_error} vs ${name} ${m.baseline_error} (delta ${m.delta}, n=${m.common_observations})`;
+        return `<div class="ds-receipt-row"><strong>vs ${esc(name)}</strong><span class="ds-pm-meta">${esc(detail)}</span></div>`;
+      }).join('') +
+      (bench.drive_ski_refinement_gain && bench.drive_ski_refinement_gain !== 'n/a'
+        ? `<p class="ds-hint">Horizon refinement (6-24h to 1-6h): ${esc(bench.drive_ski_refinement_gain)} tighter as departure nears.</p>`
+        : '')
+    : '';
 
   body.innerHTML =
     `<div>${head}</div>` +
-    `<p class="ds-hint">Predictions freeze ahead of ski windows and grade automatically against CDOT Wavetronix radar speeds.</p>` +
-    rows.join('') +
+    `<p class="ds-hint">Every frozen forecast and settled hour is graded against CDOT Wavetronix radar with automatic root-cause postmortems.</p>` +
+    tuningHtml +
+    selfImpHtml +
+    hourlyHtml +
+    gradedHtml +
+    benchHtml +
     `<div class="ds-links-row"><a href="api/v1/receipts.json" target="_blank" rel="noopener">Full receipts.json</a></div>`;
 }
 

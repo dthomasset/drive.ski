@@ -28,6 +28,16 @@ const I70_WEST_EXIT_MP = {
 };
 
 const I70_EAST_GATEWAY_MP = 259;
+const I70_FLOYD_HILL_MP = 244;
+const US6_CLEAR_CREEK_LEN_MI = 12.0;
+
+const ROUTE_DISPLAY_META = {
+  g_us285_morrison: { corridorId: 'US-285', label: 'US-285 Hoosier', fromLabel: 'Morrison', midLabel: 'Hoosier Pass', toLabel: 'Breck' },
+  g_us24_cos: { corridorId: 'US-24', label: 'US-24 Ute Pass', fromLabel: 'Manitou', midLabel: 'Woodland Park', toLabel: 'Hoosier Pass' },
+  g_co119_boulder: { corridorId: 'CO-119', label: 'CO-119 Boulder Cyn', fromLabel: 'Boulder', midLabel: 'Nederland', toLabel: 'Eldora' },
+  g_co72_arvada: { corridorId: 'CO-72', label: 'CO-72 Coal Creek', fromLabel: 'Arvada', midLabel: 'Coal Creek', toLabel: 'Nederland' },
+  corridor_us40: { corridorId: 'US-40', label: 'US-40 Berthoud', fromLabel: 'Empire', midLabel: 'Berthoud Pass', toLabel: 'Winter Park' },
+};
 
 const I70_LANDMARKS = [
   [167, 'Avon'],
@@ -84,7 +94,53 @@ function normalizeStatus(st) {
   if (s === 'STOPPED') return 'STOPPED';
   if (s === 'SLOW' || s === 'CONGESTED') return 'SLOW';
   if (s === 'FLOWING' || s === 'OPEN') return 'FLOWING';
+  if (s === 'UNMEASURED') return 'UNMEASURED';
   return 'NO_DATA';
+}
+
+function segToneClass(status) {
+  if (status === 'CLOSED' || status === 'STOPPED') return 'stop';
+  if (status === 'SLOW') return 'slow';
+  if (status === 'FLOWING') return 'flow';
+  return 'muted';
+}
+
+function formatRouteSpeedText(status, meanMph, minMph) {
+  if (status === 'CLOSED') return 'Closed';
+  if (status === 'STOPPED') return 'Standstill';
+  if (status === 'UNMEASURED' || status === 'NO_DATA') return 'No live speed';
+  const meanOk = Number.isFinite(meanMph);
+  const minOk = Number.isFinite(minMph);
+  if (status === 'SLOW') {
+    if (minOk && meanOk && meanMph - minMph >= 5) return `${Math.round(minMph)}-${Math.round(meanMph)} mph`;
+    return meanOk ? `${Math.round(meanMph)} mph slow` : 'Slow';
+  }
+  return meanOk ? `${Math.round(meanMph)} mph flowing` : 'Flowing';
+}
+
+function resolveExplicitRouteKey(activePt) {
+  if (!activePt) return null;
+  const gw = String(activePt.gateway || '');
+  if (gw === 'g_us40_berthoud') return 'corridor_us40';
+  if (gw) return gw;
+  const route = String(activePt.route || '');
+  const short = String(activePt.routeShort || '');
+  if (route === 'US-6 Clear Creek' || short === 'US-6') return 'g_us6_golden';
+  if (route === 'I-70 Floyd Hill' || short === 'I-70') return 'g_i70_morrison';
+  if (route === 'US-285 Hoosier' || short === 'US-285') return 'g_us285_morrison';
+  if (route === 'US-24 Ute Pass' || short === 'US-24') return 'g_us24_cos';
+  if (route === 'CO-119 Boulder Cyn' || short === 'CO-119') return 'g_co119_boulder';
+  if (route === 'CO-72 Coal Creek' || short === 'CO-72') return 'g_co72_arvada';
+  if (route === 'US-40 Berthoud' || short === 'US-40') return 'corridor_us40';
+  return null;
+}
+
+function resolveRouteKey(activePt, resort) {
+  const explicit = resolveExplicitRouteKey(activePt);
+  if (explicit) return explicit;
+  if (resort?.corridorId === 'CO-119') return 'g_co119_boulder';
+  if (resort?.corridorId === 'US-40') return 'corridor_us40';
+  return 'g_i70_morrison';
 }
 
 function formatFreshAge(freshnessS) {
@@ -93,12 +149,17 @@ function formatFreshAge(freshnessS) {
   return `${Math.round(freshnessS / 60)}m ago`;
 }
 
-function corridorClipBounds(resort) {
+function minFreshnessS(...vals) {
+  const valid = vals.filter((v) => Number.isFinite(v));
+  return valid.length > 0 ? Math.min(...valid) : null;
+}
+
+function corridorClipBounds(resort, maxMpOverride = null) {
   const isI70 = (resort?.corridorId || 'I-70') === 'I-70';
   return {
     isI70,
     clipLo: isI70 ? (I70_WEST_EXIT_MP[resort?.slug] ?? 205) : -Infinity,
-    clipHi: isI70 ? I70_EAST_GATEWAY_MP : Infinity,
+    clipHi: isI70 ? (maxMpOverride ?? I70_EAST_GATEWAY_MP) : Infinity,
   };
 }
 
@@ -127,27 +188,17 @@ function mergeIntervals(items) {
   return merged;
 }
 
-/**
- * Slice and order live CDOT stretches strictly along the user's corridor trip.
- */
-export function buildCorridorSegments(liveDir, resort, dir = 'wb') {
+function buildRadarCorridorSlice(liveDir, resort, dir, maxMpOverride = null) {
   if (!liveDir) return null;
   const corridorId = resort?.corridorId || 'I-70';
   const cov = Number(liveDir.coverage_pct ?? 0);
   const hasClosure = Boolean(liveDir.has_closure);
 
   if (cov <= 0 && !hasClosure && !(liveDir.blocked_stretches || []).length) {
-    return {
-      unmeasured: true,
-      corridorId,
-      freshLabel: formatFreshAge(liveDir.freshness_s),
-      message: `No live CDOT radar speed sensors on ${corridorId}`,
-      ribbon: [],
-      highlights: [],
-    };
+    return null;
   }
 
-  const { isI70, clipLo, clipHi } = corridorClipBounds(resort);
+  const { isI70, clipLo, clipHi } = corridorClipBounds(resort, maxMpOverride);
 
   const raw = [];
   for (const s of liveDir.worst_stretches || []) {
@@ -212,41 +263,288 @@ export function buildCorridorSegments(liveDir, resort, dir = 'wb') {
   if (slow.length > 1 && picked.length < 2) picked.push(slow[1]);
   if (flow.length > 0 && picked.length < 3) picked.push(flow[0]);
 
-  const highlights = picked.map((s) => {
-    const label = nameCorridorStretch(corridorId, s.mpLo, s.mpHi, dir);
-    const mpRange = `MP ${Math.round(s.mpLo)}-${Math.round(s.mpHi)}`;
-    let speedText;
-    if (s.status === 'CLOSED') speedText = 'Closed';
-    else if (s.status === 'STOPPED') speedText = 'Standstill';
-    else if (s.status === 'SLOW') {
-      speedText =
-        s.minMph !== null && s.meanMph !== null && s.meanMph - s.minMph >= 5
-          ? `${s.minMph}-${s.meanMph} mph`
-          : s.meanMph !== null
-            ? `${s.meanMph} mph slow`
-            : 'Slow';
-    } else {
-      speedText = s.meanMph !== null ? `${s.meanMph} mph flowing` : 'Flowing';
-    }
-    return { label, mpRange, status: s.status, speedText };
-  });
+  const highlights = picked.map((s) => ({
+    label: nameCorridorStretch(corridorId, s.mpLo, s.mpHi, dir),
+    mpRange: `MP ${Math.round(s.mpLo)}-${Math.round(s.mpHi)}`,
+    status: s.status,
+    speedText: formatRouteSpeedText(s.status, s.meanMph, s.minMph),
+  }));
 
   const minMp = Math.min(...all.map((s) => s.mpLo));
   const maxMp = Math.max(...all.map((s) => s.mpHi));
-  const eastEnd = isI70 ? `${nearestLandmark(maxMp)} (MP ${Math.round(maxMp)})` : `MP ${Math.round(maxMp)}`;
-  const westEnd = isI70 ? `${nearestLandmark(minMp)} (MP ${Math.round(minMp)})` : `MP ${Math.round(minMp)}`;
-  const midLabel = isI70 && maxMp >= 244 && minMp <= 240 ? 'Floyd Hill' : '';
+  return { isI70, corridorId, minMp, maxMp, ribbon, highlights };
+}
+
+function buildStandaloneRouteSegments(liveRoute, routeKey, resort, dir, fallbackLiveDir) {
+  const meta = ROUTE_DISPLAY_META[routeKey];
+  if (!meta) return null;
+
+  if (liveRoute && (liveRoute.measured || liveRoute.has_closure)) {
+    const routeLabel = liveRoute.label || meta.label;
+    const fromLbl = liveRoute.from_label || meta.fromLabel;
+    const toLbl = liveRoute.to_label || meta.toLabel;
+    const midLbl = liveRoute.mid_label ?? meta.midLabel;
+    const stations = Array.isArray(liveRoute.stations) ? liveRoute.stations : [];
+    const routeStatus = liveRoute.has_closure ? 'CLOSED' : normalizeStatus(liveRoute.status);
+
+    let ribbon;
+    if (stations.length > 0) {
+      const segLen = Number((10 / stations.length).toFixed(2));
+      const anyStationClosed = stations.some((s) => normalizeStatus(s.status) === 'CLOSED');
+      ribbon = stations.map((s) => ({
+        status: liveRoute.has_closure && !anyStationClosed ? 'CLOSED' : normalizeStatus(s.status),
+        lenMi: segLen,
+        label: s.label,
+        mp: s.mp,
+        meanMph: Number.isFinite(s.mph) ? Math.round(s.mph) : null,
+        minMph: Number.isFinite(s.mph) ? Math.round(s.mph) : null,
+      }));
+    } else {
+      ribbon = [{
+        status: routeStatus,
+        lenMi: 10,
+        label: routeLabel,
+        meanMph: Number.isFinite(liveRoute.mean_mph) ? Math.round(liveRoute.mean_mph) : null,
+        minMph: Number.isFinite(liveRoute.min_mph) ? Math.round(liveRoute.min_mph) : null,
+      }];
+    }
+
+    const highlights = [];
+    const bad = stations.filter((s) => {
+      const st = normalizeStatus(s.status);
+      return st === 'CLOSED' || st === 'STOPPED';
+    });
+    const slow = stations
+      .filter((s) => normalizeStatus(s.status) === 'SLOW')
+      .sort((a, b) => (a.mph ?? 99) - (b.mph ?? 99));
+    const flow = stations.filter((s) => normalizeStatus(s.status) === 'FLOWING');
+
+    if (bad.length > 0 || slow.length > 0) {
+      if (bad.length > 0) {
+        const s = bad[0];
+        const st = normalizeStatus(s.status);
+        highlights.push({
+          label: s.label,
+          mpRange: Number.isFinite(s.mp) ? `MP ${Math.round(s.mp)}` : '',
+          status: st,
+          speedText: formatRouteSpeedText(st, s.mph, s.mph),
+        });
+      }
+      if (slow.length > 0) {
+        const s = slow[0];
+        highlights.push({
+          label: s.label,
+          mpRange: Number.isFinite(s.mp) ? `MP ${Math.round(s.mp)}` : '',
+          status: 'SLOW',
+          speedText: formatRouteSpeedText('SLOW', s.mph, s.mph),
+        });
+      }
+      if (slow.length > 1 && highlights.length < 2) {
+        const s = slow[1];
+        highlights.push({
+          label: s.label,
+          mpRange: Number.isFinite(s.mp) ? `MP ${Math.round(s.mp)}` : '',
+          status: 'SLOW',
+          speedText: formatRouteSpeedText('SLOW', s.mph, s.mph),
+        });
+      }
+      if (flow.length > 0 && highlights.length < 3) {
+        const avgFlow = Math.round(flow.reduce((acc, s) => acc + (Number(s.mph) || 0), 0) / flow.length);
+        highlights.push({
+          label: flow.length === 1 ? flow[0].label : `Other ${meta.corridorId} stretches`,
+          mpRange: flow.length === 1 && Number.isFinite(flow[0].mp) ? `MP ${Math.round(flow[0].mp)}` : '',
+          status: 'FLOWING',
+          speedText: formatRouteSpeedText('FLOWING', avgFlow, avgFlow),
+        });
+      }
+    } else {
+      highlights.push({
+        label: routeLabel,
+        mpRange: dir === 'wb' ? `${fromLbl} → ${toLbl}` : `${toLbl} → ${fromLbl}`,
+        status: routeStatus,
+        speedText: formatRouteSpeedText(routeStatus, liveRoute.mean_mph, liveRoute.min_mph),
+      });
+    }
+
+    const destName = resort?.short || toLbl;
+    return {
+      unmeasured: false,
+      corridorId: meta.corridorId,
+      routeKey,
+      title: dir === 'wb' ? `Live ${routeLabel} to ${destName}` : `Live ${routeLabel} from ${destName}`,
+      dirLabel: dir === 'wb' ? 'Westbound' : 'Eastbound',
+      freshLabel: formatFreshAge(liveRoute.freshness_s),
+      leftLabel: dir === 'wb' ? fromLbl : toLbl,
+      midLabel: midLbl,
+      rightLabel: dir === 'wb' ? toLbl : fromLbl,
+      ribbon,
+      highlights,
+    };
+  }
+
+  if (fallbackLiveDir && resort?.corridorId === meta.corridorId) {
+    const slice = buildRadarCorridorSlice(fallbackLiveDir, resort, dir);
+    if (slice) {
+      const eastEnd = `MP ${Math.round(slice.maxMp)}`;
+      const westEnd = `MP ${Math.round(slice.minMp)}`;
+      return {
+        unmeasured: false,
+        corridorId: meta.corridorId,
+        routeKey,
+        dirLabel: dir === 'wb' ? 'Westbound' : 'Eastbound',
+        freshLabel: formatFreshAge(fallbackLiveDir.freshness_s),
+        leftLabel: dir === 'wb' ? eastEnd : westEnd,
+        midLabel: '',
+        rightLabel: dir === 'wb' ? westEnd : eastEnd,
+        ribbon: slice.ribbon,
+        highlights: slice.highlights,
+      };
+    }
+  }
+
+  return {
+    unmeasured: true,
+    corridorId: meta.corridorId,
+    routeKey,
+    title: `Live ${meta.label}`,
+    freshLabel: formatFreshAge(liveRoute?.freshness_s ?? fallbackLiveDir?.freshness_s),
+    message: `No live speed sensors on ${meta.label}`,
+    ribbon: [],
+    highlights: [],
+  };
+}
+
+function buildUs6PlusI70Segments(liveDir, resort, dir, liveUs6) {
+  const us6Measured = Boolean(liveUs6 && (liveUs6.measured || liveUs6.has_closure));
+  let us6Ribbon;
+  let us6Highlight;
+  const us6MpRange = dir === 'wb' ? 'Golden → Floyd Hill' : 'Floyd Hill → Golden';
+
+  if (us6Measured) {
+    const us6Status = liveUs6.has_closure ? 'CLOSED' : normalizeStatus(liveUs6.status);
+    const stations = Array.isArray(liveUs6.stations) ? liveUs6.stations : [];
+    if (stations.length > 0) {
+      const perLen = Number((US6_CLEAR_CREEK_LEN_MI / stations.length).toFixed(2));
+      const anyClosed = stations.some((s) => normalizeStatus(s.status) === 'CLOSED');
+      us6Ribbon = stations.map((s) => ({
+        status: liveUs6.has_closure && !anyClosed ? 'CLOSED' : normalizeStatus(s.status),
+        lenMi: perLen,
+        isUs6: true,
+        label: s.label,
+        mp: s.mp,
+      }));
+    } else {
+      us6Ribbon = [{ status: us6Status, lenMi: US6_CLEAR_CREEK_LEN_MI, isUs6: true }];
+    }
+    us6Highlight = {
+      label: 'US-6 Clear Creek',
+      mpRange: us6MpRange,
+      status: us6Status,
+      speedText: formatRouteSpeedText(us6Status, liveUs6.mean_mph, liveUs6.min_mph),
+    };
+  } else {
+    us6Ribbon = [{ status: 'UNMEASURED', lenMi: US6_CLEAR_CREEK_LEN_MI, isUs6: true }];
+    us6Highlight = {
+      label: 'US-6 Clear Creek',
+      mpRange: us6MpRange,
+      status: 'UNMEASURED',
+      speedText: 'No live speed',
+    };
+  }
+
+  const i70Slice = buildRadarCorridorSlice(liveDir, resort, dir, I70_FLOYD_HILL_MP);
+  if (!i70Slice && !us6Measured) {
+    return {
+      unmeasured: true,
+      corridorId: 'US-6',
+      routeKey: 'g_us6_golden',
+      title: 'Live US-6 → I-70',
+      freshLabel: formatFreshAge(liveDir?.freshness_s),
+      message: 'No live speed sensors on US-6 Clear Creek or I-70',
+      ribbon: [],
+      highlights: [],
+    };
+  }
+
+  const i70Ribbon = i70Slice ? i70Slice.ribbon : [];
+  const ribbon = dir === 'wb' ? [...us6Ribbon, ...i70Ribbon] : [...i70Ribbon, ...us6Ribbon];
+  const i70Highlights = i70Slice ? i70Slice.highlights.slice(0, 2) : [];
+  const highlights = [us6Highlight, ...i70Highlights];
+
+  const westEnd = i70Slice
+    ? `${nearestLandmark(i70Slice.minMp)} (MP ${Math.round(i70Slice.minMp)})`
+    : 'Floyd Hill (MP 244)';
+  const eastEnd = 'Golden (US-6)';
+  const destName = resort?.short || 'Resort';
+
+  return {
+    unmeasured: false,
+    corridorId: 'US-6',
+    routeKey: 'g_us6_golden',
+    title: dir === 'wb' ? `Live US-6 → I-70 to ${destName}` : `Live I-70 → US-6 from ${destName}`,
+    dirLabel: dir === 'wb' ? 'Westbound' : 'Eastbound',
+    freshLabel: formatFreshAge(minFreshnessS(liveDir?.freshness_s, liveUs6?.freshness_s)),
+    leftLabel: dir === 'wb' ? eastEnd : westEnd,
+    midLabel: i70Slice ? 'Floyd Hill (MP 244)' : '',
+    rightLabel: dir === 'wb' ? westEnd : eastEnd,
+    ribbon,
+    highlights,
+  };
+}
+
+/**
+ * Slice and order live road stretches strictly along the user's recommended route.
+ */
+export function buildCorridorSegments(liveDir, resort, dir = 'wb', opts = {}) {
+  const { activePt = null, liveRoutes = null } = opts || {};
+  const routeKey = resolveRouteKey(activePt, resort);
+
+  if (routeKey in ROUTE_DISPLAY_META) {
+    return buildStandaloneRouteSegments(liveRoutes?.[routeKey] || null, routeKey, resort, dir, liveDir);
+  }
+
+  if (resort?.corridorId === 'US-40') {
+    return buildStandaloneRouteSegments(liveRoutes?.corridor_us40 || null, 'corridor_us40', resort, dir, liveDir);
+  }
+
+  if (routeKey === 'g_us6_golden') {
+    return buildUs6PlusI70Segments(liveDir, resort, dir, liveRoutes?.g_us6_golden || null);
+  }
+
+  if (!liveDir) return null;
+  const corridorId = resort?.corridorId || 'I-70';
+  const slice = buildRadarCorridorSlice(liveDir, resort, dir);
+  if (!slice) {
+    const cov = Number(liveDir.coverage_pct ?? 0);
+    if (cov <= 0 && !liveDir.has_closure && !(liveDir.blocked_stretches || []).length) {
+      return {
+        unmeasured: true,
+        corridorId,
+        routeKey,
+        freshLabel: formatFreshAge(liveDir.freshness_s),
+        message: `No live CDOT radar speed sensors on ${corridorId}`,
+        ribbon: [],
+        highlights: [],
+      };
+    }
+    return null;
+  }
+
+  const eastEnd = slice.isI70 ? `${nearestLandmark(slice.maxMp)} (MP ${Math.round(slice.maxMp)})` : `MP ${Math.round(slice.maxMp)}`;
+  const westEnd = slice.isI70 ? `${nearestLandmark(slice.minMp)} (MP ${Math.round(slice.minMp)})` : `MP ${Math.round(slice.minMp)}`;
+  const midLabel = slice.isI70 && slice.maxMp >= 244 && slice.minMp <= 240 ? 'Floyd Hill' : '';
 
   return {
     unmeasured: false,
     corridorId,
+    routeKey,
     dirLabel: dir === 'wb' ? 'Westbound' : 'Eastbound',
     freshLabel: formatFreshAge(liveDir.freshness_s),
     leftLabel: dir === 'wb' ? eastEnd : westEnd,
     midLabel,
     rightLabel: dir === 'wb' ? westEnd : eastEnd,
-    ribbon,
-    highlights,
+    ribbon: slice.ribbon,
+    highlights: slice.highlights,
   };
 }
 
@@ -288,21 +586,37 @@ export function extractRoadPills(vm, activePt) {
     pills.push({ text: `${top.event || 'Winter Alert'}${til ? ` · ${til}` : ''}`, tone });
   }
 
-  // 2. Active CDOT closures, Traction Law (Code 15), and CMV Chain Law (Code 18) strictly on the user's stretch (Today only)
-  const { clipLo, clipHi } = corridorClipBounds(vm.resort);
+  // 2. Active CDOT closures, Traction Law (Code 15), and CMV Chain Law (Code 18) strictly on the user's route (Today only)
+  const explicitKey = resolveExplicitRouteKey(activePt);
+  const isStandaloneAlt = Boolean(explicitKey && explicitKey in ROUTE_DISPLAY_META);
+  const maxMpOverride = explicitKey === 'g_us6_golden' ? I70_FLOYD_HILL_MP : null;
+  const { clipLo, clipHi } = corridorClipBounds(vm.resort, maxMpOverride);
+  const routeIncidents = isToday
+    ? isStandaloneAlt
+      ? [
+          ...(vm.liveRoutes?.[explicitKey]?.incidents || []),
+          ...(vm.resort?.corridorId === ROUTE_DISPLAY_META[explicitKey].corridorId ? vm.liveCorridor?.incidents || [] : []),
+        ]
+      : [
+          ...(vm.liveCorridor?.incidents || []),
+          ...(explicitKey === 'g_us6_golden' ? vm.liveRoutes?.g_us6_golden?.incidents || [] : []),
+        ]
+    : [];
 
   let tractionRange = null;
   let hasChainLaw = false;
   let closureMp = null;
 
-  for (const inc of isToday ? vm.liveCorridor?.incidents || [] : []) {
-    const clipped = clipInterval(inc.mp ?? 0, inc.end_mp ?? inc.mp ?? 0, clipLo, clipHi);
+  for (const inc of routeIncidents) {
+    const clipped = isStandaloneAlt
+      ? [Number(inc.mp ?? 0), Number(inc.end_mp ?? inc.mp ?? 0)]
+      : clipInterval(inc.mp ?? 0, inc.end_mp ?? inc.mp ?? 0, clipLo, clipHi);
     if (!clipped) continue;
-    const [cLo, cHi] = [Math.round(clipped[0]), Math.round(clipped[1])];
+    const [cLo, cHi] = [Math.round(Math.min(clipped[0], clipped[1])), Math.round(Math.max(clipped[0], clipped[1]))];
     const t = String(inc.type || '');
     if (inc.is_closure && hourHasClosure && closureMp === null) {
       const rawMp = Number(inc.mp ?? cLo);
-      closureMp = Math.round(Math.max(clipLo, Math.min(clipHi, rawMp)));
+      closureMp = isStandaloneAlt ? Math.round(rawMp) : Math.round(Math.max(clipLo, Math.min(clipHi, rawMp)));
     } else if (/traction law/i.test(t)) {
       if (!tractionRange || cHi - cLo > tractionRange[1] - tractionRange[0]) {
         tractionRange = [cLo, cHi];
@@ -384,41 +698,46 @@ export function renderWhySheetContent({ titleEl, subEl, bodyEl, vm, activePt, on
 
   const sections = [];
 
-  // 1. Live Per-Zone Corridor Ribbon (shown only when viewing Today)
+  // 1. Live Per-Zone Corridor Ribbon strictly for the recommended route (Today only)
   const segModel =
-    !vm.date || vm.date.key === 'today' ? buildCorridorSegments(vm.liveCorridor, vm.resort, vm.dir) : null;
+    !vm.date || vm.date.key === 'today'
+      ? buildCorridorSegments(vm.liveCorridor, vm.resort, vm.dir, { activePt, liveRoutes: vm.liveRoutes })
+      : null;
   if (segModel && !segModel.unmeasured && segModel.ribbon.length > 0) {
     const segBars = segModel.ribbon
-      .map((s) => {
-        const cls = s.status === 'CLOSED' || s.status === 'STOPPED' ? 'stop' : s.status === 'SLOW' ? 'slow' : 'flow';
-        return `<div class="ds-seg ds-seg--${cls}" style="flex:${s.lenMi.toFixed(1)}"></div>`;
-      })
+      .map((s) => `<div class="ds-seg ds-seg--${segToneClass(s.status)}" style="flex:${s.lenMi.toFixed(1)}"></div>`)
       .join('');
     const zoneRows = segModel.highlights
       .map((z) => {
-        const cls = z.status === 'CLOSED' || z.status === 'STOPPED' ? 'stop' : z.status === 'SLOW' ? 'slow' : 'flow';
+        const cls = segToneClass(z.status);
+        const mpHtml = z.mpRange ? ` <span class="ds-zone-mp">${esc(z.mpRange)}</span>` : '';
         return (
           `<div class="ds-zone-row">` +
-          `<span class="ds-zone-name"><span class="ds-dot ds-dot--${cls}"></span>${esc(z.label)} <span class="ds-zone-mp">${esc(z.mpRange)}</span></span>` +
+          `<span class="ds-zone-name"><span class="ds-dot ds-dot--${cls}"></span>${esc(z.label)}${mpHtml}</span>` +
           `<span class="ds-zone-val ds-zone-val--${cls}">${esc(z.speedText)}</span>` +
           `</div>`
         );
       })
       .join('');
 
-    const dirTitle = vm.dir === 'wb' ? `Live ${segModel.corridorId} ${segModel.dirLabel} to ${vm.resort.short}` : `Live ${segModel.corridorId} ${segModel.dirLabel} from ${vm.resort.short}`;
+    const dirTitle =
+      segModel.title ||
+      (vm.dir === 'wb'
+        ? `Live ${segModel.corridorId} ${segModel.dirLabel} to ${vm.resort.short}`
+        : `Live ${segModel.corridorId} ${segModel.dirLabel} from ${vm.resort.short}`);
     sections.push(
       `<div>` +
       `<div class="ds-sec-lbl"><span>${esc(dirTitle)}</span><span class="ds-sec-lbl__meta">${esc(segModel.freshLabel)}</span></div>` +
       `<div class="ds-ribbon-ends"><span>${esc(segModel.leftLabel)}</span>${segModel.midLabel ? `<span>${esc(segModel.midLabel)}</span>` : ''}<span>${esc(segModel.rightLabel)}</span></div>` +
-      `<div class="ds-ribbon" role="img" aria-label="Live corridor speed breakdown">${segBars}</div>` +
+      `<div class="ds-ribbon" role="img" aria-label="Live route speed breakdown">${segBars}</div>` +
       `<div class="ds-zones">${zoneRows}</div>` +
       `</div>`,
     );
   } else if (segModel?.unmeasured) {
+    const unmTitle = segModel.title || `Live ${segModel.corridorId} Sensors`;
     sections.push(
       `<div>` +
-      `<div class="ds-sec-lbl"><span>Live ${esc(segModel.corridorId)} Sensors</span><span class="ds-sec-lbl__meta">${esc(segModel.freshLabel)}</span></div>` +
+      `<div class="ds-sec-lbl"><span>${esc(unmTitle)}</span><span class="ds-sec-lbl__meta">${esc(segModel.freshLabel)}</span></div>` +
       `<div class="ds-note-box">${esc(segModel.message)}</div>` +
       `</div>`,
     );

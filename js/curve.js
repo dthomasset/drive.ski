@@ -82,6 +82,14 @@ function groupContiguousObserved(pts) {
   return runs;
 }
 
+function formatRefHuman(seconds) {
+  const mins = Math.max(1, Math.round(seconds / 60));
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${h}h${String(m).padStart(2, '0')}m`;
+}
+
 export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
   const hourly = vm?.hourly || [];
   if (hourly.length === 0) {
@@ -104,19 +112,38 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
   }
   const minDur = Math.min(...allDurs);
   const maxDur = Math.max(...allDurs);
-  const span = Math.max(1200, maxDur - minDur);
+  // Anchor the Y-axis proportionally to free-flow drive time so a 30-45m error on a 2h30m
+  // mountain trip looks proportional (~25-30%) instead of filling the full chart height.
+  const freeFlowS = Math.min(
+    ...hourly.map((h) => Math.max(1800, h.durationS - Math.max(0, Number(h.delayMin) || 0) * 60)),
+  );
+  const yMin = Math.max(0, Math.min(minDur, freeFlowS) * 0.72);
+  const minProportionalSpan = Math.max(3600, freeFlowS * 0.85);
+  const yMax = Math.max(maxDur + 300, yMin + minProportionalSpan);
+  const span = Math.max(3600, yMax - yMin);
 
   const pts = hourly.map((h, i) => {
     const frac = hourly.length > 1 ? i / (hourly.length - 1) : 0.5;
     const x = padX + frac * (W - padX * 2);
-    const norm = (h.durationS - minDur) / span;
+    const norm = (h.durationS - yMin) / span;
     const y = yBot - norm * (yBot - yTop);
     const actY =
       hasObserved && h.past && Number.isFinite(h.actualS)
-        ? yBot - ((h.actualS - minDur) / span) * (yBot - yTop)
+        ? yBot - ((h.actualS - yMin) / span) * (yBot - yTop)
         : null;
     return { ...h, x, y, actY, frac };
   });
+
+  const ffY = yBot - ((freeFlowS - yMin) / span) * (yBot - yTop);
+  const refLineMarkup =
+    ffY >= yTop + 14 && ffY <= yBot + 4
+      ? `<g opacity="0.52">` +
+        `<line x1="${padX}" y1="${ffY.toFixed(1)}" x2="${W - padX}" y2="${ffY.toFixed(1)}" ` +
+        `stroke="#9ca3af" stroke-width="1" stroke-dasharray="2 3.5"/>` +
+        `<text x="${W - padX}" y="${(ffY - 4).toFixed(1)}" text-anchor="end" fill="#6b7280" ` +
+        `font-size="9" font-weight="500">Free flow ${esc(formatRefHuman(freeFlowS))}</text>` +
+        `</g>`
+      : '';
 
   const lineD = buildSmoothCurvePath(pts, yTop, yBot);
   const areaD = `${lineD} L ${pts[pts.length - 1].x.toFixed(1)} ${yBase} L ${pts[0].x.toFixed(1)} ${yBase} Z`;
@@ -282,6 +309,7 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
     `<linearGradient id="dsStroke" x1="0" y1="0" x2="1" y2="0">${strokeStops}</linearGradient>` +
     defsExtra +
     `</defs>` +
+    refLineMarkup +
     bodyMarkup +
     markerMarkup +
     `</svg>`;

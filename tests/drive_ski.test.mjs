@@ -488,6 +488,197 @@ test('why_sheet slices live I-70 zones cleanly to resort exit and ranks warnings
   assert.equal(tomPills.some((p) => /Traction|Chain|Closure/.test(p.text)), false);
 });
 
+test('why_sheet builds route-aware ribbons for US-6, I-70, US-285, US-24, CO-119, CO-72, and US-40', () => {
+  const liveI70Wb = {
+    status: 'CLOSED',
+    has_closure: true,
+    coverage_pct: 97.8,
+    freshness_s: 90,
+    blocked_stretches: [{ mp_from: 250, mp_to: 252 }],
+    worst_stretches: [
+      { status: 'SLOW', mp_from: 239, mp_to: 250, mean_speed_mph: 29, min_speed_mph: 19, provenance: 'MEASURED' },
+      { status: 'FLOWING', mp_from: 163, mp_to: 239, mean_speed_mph: 56, min_speed_mph: 45, provenance: 'MEASURED' },
+      { status: 'FLOWING', mp_from: 252, mp_to: 259, mean_speed_mph: 49, min_speed_mph: 44, provenance: 'MEASURED' },
+    ],
+    incidents: [
+      { type: 'Road Closure', is_closure: true, mp: 251, end_mp: 252 },
+      { type: 'Traction Law Code 15', is_closure: false, mp: 225, end_mp: 243 },
+    ],
+  };
+
+  const liveRoutes = {
+    g_us6_golden: {
+      corridor_id: 'US-6',
+      label: 'US-6 Clear Creek',
+      from_label: 'Golden',
+      to_label: 'Floyd Hill (MP 244)',
+      status: 'SLOW',
+      has_closure: false,
+      measured: true,
+      mean_mph: 23,
+      min_mph: 20,
+      freshness_s: 120,
+      stations: [
+        { label: 'Golden Canyon', mp: 260, mph: 23, ff_mph: 42, status: 'SLOW' },
+        { label: 'Tunnel 1', mp: 255, mph: 20, ff_mph: 40, status: 'SLOW' },
+      ],
+      incidents: [],
+    },
+    g_us285_morrison: {
+      corridor_id: 'US-285',
+      label: 'US-285 Hoosier',
+      from_label: 'Morrison',
+      mid_label: 'Hoosier Pass',
+      to_label: 'Breck',
+      status: 'FLOWING',
+      has_closure: false,
+      measured: true,
+      mean_mph: 46,
+      min_mph: 41,
+      freshness_s: 180,
+      stations: [
+        { label: 'Conifer', mp: 234, mph: 48, ff_mph: 50, status: 'FLOWING' },
+        { label: 'Hoosier Summit', mp: 81.5, mph: 41, ff_mph: 42, status: 'FLOWING' },
+      ],
+      incidents: [],
+    },
+    g_co119_boulder: {
+      corridor_id: 'CO-119',
+      label: 'CO-119 Boulder Cyn',
+      from_label: 'Boulder',
+      mid_label: 'Nederland',
+      to_label: 'Eldora',
+      status: 'SLOW',
+      has_closure: false,
+      measured: true,
+      mean_mph: 27,
+      min_mph: 22,
+      freshness_s: 150,
+      stations: [
+        { label: 'Boulder Mouth', mp: 22, mph: 34, ff_mph: 40, status: 'FLOWING' },
+        { label: 'Boulder Falls', mp: 26, mph: 22, ff_mph: 40, status: 'SLOW' },
+      ],
+      incidents: [],
+    },
+    corridor_us40: {
+      corridor_id: 'US-40',
+      label: 'US-40 Berthoud',
+      from_label: 'Empire',
+      mid_label: 'Berthoud Pass',
+      to_label: 'Winter Park',
+      status: 'FLOWING',
+      has_closure: false,
+      measured: true,
+      mean_mph: 39,
+      min_mph: 36,
+      freshness_s: 210,
+      stations: [{ label: 'Berthoud Summit', mp: 243, mph: 39, ff_mph: 42, status: 'FLOWING' }],
+      incidents: [],
+    },
+  };
+
+  // 1. US-6 Clear Creek with live virtual detector speed: Golden -> Floyd Hill (MP 244) -> Silverthorne (MP 205), ZERO El Rancho MP 250-252!
+  const us6Live = buildCorridorSegments(liveI70Wb, { slug: 'breck', short: 'Breck', corridorId: 'I-70' }, 'wb', {
+    activePt: { gateway: 'g_us6_golden', route: 'US-6 Clear Creek', routeShort: 'US-6' },
+    liveRoutes,
+  });
+  assert.equal(us6Live.unmeasured, false);
+  assert.equal(us6Live.leftLabel, 'Golden (US-6)');
+  assert.equal(us6Live.midLabel, 'Floyd Hill (MP 244)');
+  assert.equal(us6Live.rightLabel, 'Silverthorne (MP 205)');
+  assert.equal(us6Live.ribbon[0].isUs6, true);
+  assert.equal(us6Live.ribbon[0].status, 'SLOW');
+  const i70Parts = us6Live.ribbon.filter((s) => !s.isUs6);
+  assert.ok(i70Parts.length > 0);
+  assert.ok(Math.max(...i70Parts.map((s) => s.mpHi)) <= 244);
+  assert.equal(us6Live.ribbon.some((s) => s.status === 'CLOSED' || s.status === 'STOPPED'), false);
+  assert.equal(us6Live.highlights[0].label, 'US-6 Clear Creek');
+  assert.match(us6Live.highlights[0].speedText, /23 mph/);
+  assert.doesNotMatch(JSON.stringify(us6Live), /bypass|\u2014/i);
+
+  // 1b. US-6 Clear Creek EB reverses order (I-70 first, US-6 last)
+  const us6Eb = buildCorridorSegments(liveI70Wb, { slug: 'breck', short: 'Breck', corridorId: 'I-70' }, 'eb', {
+    activePt: { gateway: 'g_us6_golden', route: 'US-6 Clear Creek', routeShort: 'US-6' },
+    liveRoutes,
+  });
+  assert.equal(us6Eb.ribbon[us6Eb.ribbon.length - 1].isUs6, true);
+  assert.equal(us6Eb.rightLabel, 'Golden (US-6)');
+
+  // 2. US-6 Clear Creek when virtual detectors absent: clean neutral muted bar + I-70 MP 244->205
+  const us6Muted = buildCorridorSegments(liveI70Wb, { slug: 'breck', short: 'Breck', corridorId: 'I-70' }, 'wb', {
+    activePt: { gateway: 'g_us6_golden', route: 'US-6 Clear Creek', routeShort: 'US-6' },
+    liveRoutes: {},
+  });
+  assert.equal(us6Muted.ribbon[0].status, 'UNMEASURED');
+  assert.equal(us6Muted.highlights[0].speedText, 'No live speed');
+  assert.equal(us6Muted.ribbon.some((s) => s.status === 'CLOSED'), false);
+
+  // 3. I-70 Floyd Hill shows full C-470 (MP 259) -> resort exit including El Rancho MP 250-252
+  const i70Full = buildCorridorSegments(liveI70Wb, { slug: 'breck', short: 'Breck', corridorId: 'I-70' }, 'wb', {
+    activePt: { gateway: 'g_i70_morrison', route: 'I-70 Floyd Hill', routeShort: 'I-70' },
+    liveRoutes,
+  });
+  assert.equal(i70Full.leftLabel, 'C-470 (MP 259)');
+  assert.equal(i70Full.ribbon.some((s) => s.status === 'CLOSED'), true);
+
+  // 4. US-285 Hoosier on Breck NEVER shows I-70 bar
+  const us285Seg = buildCorridorSegments(liveI70Wb, { slug: 'breck', short: 'Breck', corridorId: 'I-70' }, 'wb', {
+    activePt: { gateway: 'g_us285_morrison', route: 'US-285 Hoosier', routeShort: 'US-285' },
+    liveRoutes,
+  });
+  assert.equal(us285Seg.corridorId, 'US-285');
+  assert.equal(us285Seg.leftLabel, 'Morrison');
+  assert.equal(us285Seg.ribbon.some((s) => s.status === 'CLOSED'), false);
+
+  // 4b. Unmeasured US-24 Ute Pass on Breck NEVER falls back to I-70's bar
+  const us24Unm = buildCorridorSegments(liveI70Wb, { slug: 'breck', short: 'Breck', corridorId: 'I-70' }, 'wb', {
+    activePt: { gateway: 'g_us24_cos', route: 'US-24 Ute Pass', routeShort: 'US-24' },
+    liveRoutes,
+  });
+  assert.equal(us24Unm.unmeasured, true);
+  assert.equal(us24Unm.corridorId, 'US-24');
+
+  // 5. CO-119 Boulder Canyon on Eldora renders live virtual detector ribbon; unmeasured CO-72 stays honest
+  const co119Seg = buildCorridorSegments({ coverage_pct: 0, has_closure: false }, { slug: 'eldora', short: 'Eldora', corridorId: 'CO-119' }, 'wb', {
+    activePt: { gateway: 'g_co119_boulder', route: 'CO-119 Boulder Cyn', routeShort: 'CO-119' },
+    liveRoutes,
+  });
+  assert.equal(co119Seg.unmeasured, false);
+  assert.equal(co119Seg.corridorId, 'CO-119');
+  assert.equal(co119Seg.leftLabel, 'Boulder');
+  assert.equal(co119Seg.highlights[0].label, 'Boulder Falls');
+
+  const co72Unm = buildCorridorSegments({ coverage_pct: 0, has_closure: false }, { slug: 'eldora', short: 'Eldora', corridorId: 'CO-119' }, 'wb', {
+    activePt: { gateway: 'g_co72_arvada', route: 'CO-72 Coal Creek', routeShort: 'CO-72' },
+    liveRoutes,
+  });
+  assert.equal(co72Unm.unmeasured, true);
+  assert.equal(co72Unm.corridorId, 'CO-72');
+
+  // 6. US-40 Berthoud renders ONLY US-40 live bar
+  const us40Seg = buildCorridorSegments({ coverage_pct: 0, has_closure: false }, { slug: 'wp', short: 'Winter Park', corridorId: 'US-40' }, 'wb', {
+    activePt: { route: 'US-40 Berthoud', routeShort: 'US-40' },
+    liveRoutes,
+  });
+  assert.equal(us40Seg.unmeasured, false);
+  assert.equal(us40Seg.corridorId, 'US-40');
+  assert.equal(us40Seg.leftLabel, 'Empire');
+
+  // 7. US-6 road pills exclude El Rancho MP 251 closure while preserving MP 225-243 traction law
+  const us6Pills = extractRoadPills(
+    {
+      date: { key: 'today', date: '2026-12-06' },
+      resort: { slug: 'breck', corridorId: 'I-70' },
+      liveCorridor: liveI70Wb,
+      liveRoutes,
+      activeAlerts: [],
+    },
+    { hour: 11, gateway: 'g_us6_golden', route: 'US-6 Clear Creek', routeShort: 'US-6', closed: false, candidates: [{ route: 'I-70 Floyd Hill', routeShort: 'I-70', closed: true }] },
+  );
+  assert.equal(us6Pills.some((p) => /Closure near MP 251/.test(p.text)), false);
+  assert.ok(us6Pills.some((p) => /Traction Law Code 15/.test(p.text)));
+});
+
 test('observed actuals resolve door-to-door per geohash and render Option 3 solid reality + forecast ghost', () => {
   const feeders = makeSyntheticFeeders();
   const feed = makeSyntheticResortFeed({
@@ -569,6 +760,12 @@ test('observed actuals resolve door-to-door per geohash and render Option 3 soli
   assert.match(defRes.svg, new RegExp(`${formatDurationHuman(h6.actualS)} actual`));
   assert.doesNotMatch(defRes.svg, />Now</); // suppressed because selector sits on 8a boundary!
 
+  // Proportional Y-axis: a 35-min gap on a ~2h drive must NOT fill >65% of the plot height
+  const h6Pt = defRes.pts.find((p) => p.hour === 6);
+  const gapPx = Math.abs(h6Pt.actY - h6Pt.y);
+  assert.ok(gapPx < 65, `Expected proportional gap < 65px, got ${gapPx.toFixed(1)}px`);
+  assert.match(defRes.svg, /Free flow /);
+
   // Scrubbed to past 6a: solid slate dot on observed + hollow reference ring on forecast + Now divider + no colliding 6a label
   const scrubRes = buildWaveCurveSvg({ vm, activePt: h6, isScrubbed: true });
   assert.match(scrubRes.svg, /r="7\.5" fill="#334155"/);
@@ -611,7 +808,7 @@ test('public repository files contain zero em-dashes, PII, or banned vendor name
     'mcp/worker.mjs',
     'mcp/package.json',
   ];
-  const banned = [/\u2014/, /&mdash;/i, /\bpoplar\b/i, /\bthomasset\b/i, /\bHERE\b/, /open-meteo/i];
+  const banned = [/\u2014/, /&mdash;/i, /\bpoplar\b/i, /\bthomasset\b/i, /open-meteo/i, /TOMTOM_API_KEY|HERE_API_KEY/i];
   for (const rel of files) {
     const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     for (const rx of banned) {
