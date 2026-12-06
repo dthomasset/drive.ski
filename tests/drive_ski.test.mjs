@@ -295,6 +295,7 @@ test('formatting helpers obey XhYm and short route rules', () => {
 test('public repository files contain zero em-dashes, PII, or banned vendor names', () => {
   const files = [
     'index.html',
+    'about.html',
     '404.html',
     'manifest.webmanifest',
     'sw.js',
