@@ -1,6 +1,6 @@
 /* drive.ski service worker: cache-first static shell, network-first live telemetry */
-const SHELL_CACHE = 'drive-ski-shell-v17';
-const DATA_CACHE = 'drive-ski-data-v17';
+const SHELL_CACHE = 'drive-ski-shell-v18';
+const DATA_CACHE = 'drive-ski-data-v18';
 
 const SHELL_URLS = [
   './',

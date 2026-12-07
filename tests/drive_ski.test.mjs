@@ -1539,6 +1539,7 @@ test('golden windows balance slope time vs road delay across unimodal, bimodal, 
   assert.match(svgOut.svg, /data-kind="early"/);
   assert.match(svgOut.svg, /data-kind="late"/);
   assert.match(svgOut.svg, /Early window .* and Later window /);
+  assert.doesNotMatch(svgOut.svg, /ds-golden-label/);
 
   // Axis render marks golden hours with accessible text and class
   const mockHost = { innerHTML: '' };

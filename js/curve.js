@@ -153,16 +153,16 @@ function formatQuarterHourAria(hr) {
   return `${h12}:${String(mins).padStart(2, '0')} ${ampm}`;
 }
 
-function buildGoldenWindowsMarkup({ goldenWindows, pts, padX, W, goldTopY, yBase, peakCoord, nowX }) {
+function buildGoldenWindowsMarkup({ goldenWindows, pts, padX, W, goldTopY, yBase }) {
   if (!Array.isArray(goldenWindows) || goldenWindows.length === 0 || pts.length < 2) {
-    return { markup: '', defs: '', ariaSuffix: '', labelBottomY: 0 };
+    return { markup: '', defs: '', ariaSuffix: '' };
   }
   const firstHr = pts[0].hour;
   const lastHr = pts[pts.length - 1].hour;
   const hrSpan = Math.max(1, lastHr - firstHr);
   const toX = (hr) => padX + Math.max(0, Math.min(1, (hr - firstHr) / hrSpan)) * (W - padX * 2);
   const goldH = Math.max(0, yBase - goldTopY);
-  if (goldH <= 0) return { markup: '', defs: '', ariaSuffix: '', labelBottomY: 0 };
+  if (goldH <= 0) return { markup: '', defs: '', ariaSuffix: '' };
 
   const defs =
     `<linearGradient id="dsGoldenBand" gradientUnits="userSpaceOnUse" x1="0" y1="${goldTopY}" x2="0" y2="${yBase}">` +
@@ -173,7 +173,6 @@ function buildGoldenWindowsMarkup({ goldenWindows, pts, padX, W, goldTopY, yBase
 
   let inner = '';
   const ariaParts = [];
-  let labelBottomY = goldTopY;
   for (let i = 0; i < goldenWindows.length; i += 1) {
     const w = goldenWindows[i];
     const x0 = toX(w.startHr);
@@ -182,13 +181,6 @@ function buildGoldenWindowsMarkup({ goldenWindows, pts, padX, W, goldTopY, yBase
     if (bw < 6) continue;
 
     ariaParts.push(`${w.label || 'Golden'} window ${formatQuarterHourAria(w.startHr)} to ${formatQuarterHourAria(w.endHr)}`);
-
-    const labelX = Math.max(padX + 18, Math.min(W - padX - 18, (x0 + x1) / 2));
-    const labelY = goldTopY + 12;
-    const hitsPeak = Boolean(peakCoord && Math.abs(labelX - peakCoord.x) < 42 && Math.abs(labelY - peakCoord.y) < 16);
-    const hitsNow = Boolean(nowX !== null && Math.abs(labelX - nowX) < 30 && Math.abs(labelY - 28) < 14);
-    const showLabel = bw >= 34 && !hitsPeak && !hitsNow && Boolean(w.label);
-    if (showLabel) labelBottomY = Math.max(labelBottomY, labelY + 5);
 
     const flushLeft = x0 <= padX + 1;
     const flushRight = x1 >= W - padX - 1;
@@ -199,18 +191,14 @@ function buildGoldenWindowsMarkup({ goldenWindows, pts, padX, W, goldTopY, yBase
       `<g class="ds-golden-window" data-kind="${esc(w.kind || 'golden')}">` +
       `<rect class="ds-golden-band" x="${x0.toFixed(1)}" y="${goldTopY}" width="${bw.toFixed(1)}" height="${goldH.toFixed(1)}" rx="2" fill="url(#dsGoldenBand)"/>` +
       `<line class="ds-golden-cap" x1="${capX0.toFixed(1)}" y1="${(goldTopY + 0.75).toFixed(1)}" x2="${capX1.toFixed(1)}" y2="${(goldTopY + 0.75).toFixed(1)}" stroke="#d4a017" stroke-width="1.5" stroke-linecap="round" opacity="0.48"/>` +
-      (showLabel
-        ? `<text class="ds-golden-label" x="${labelX.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" fill="#8a621c" font-size="9" font-weight="600" letter-spacing="0.03em" opacity="0.82">${esc(w.label)}</text>`
-        : '') +
       `</g>`;
   }
 
-  if (!inner) return { markup: '', defs: '', ariaSuffix: '', labelBottomY: 0 };
+  if (!inner) return { markup: '', defs: '', ariaSuffix: '' };
   return {
     markup: `<g class="ds-golden-windows">${inner}</g>`,
     defs,
     ariaSuffix: `; highlighted ${ariaParts.join(' and ')}`,
-    labelBottomY,
   };
 }
 
@@ -322,8 +310,6 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
     W,
     goldTopY: hasObserved ? 24 : 4,
     yBase,
-    peakCoord,
-    nowX: showNowDivider ? splitX : null,
   });
 
   const bandMarkup = buildAsymmetricBandMarkup(pts, yTop, yBot);
@@ -428,7 +414,7 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
   }
 
   let markerMarkup = '';
-  const lineTopY = Math.max(hasObserved ? 34 : 26, golden.labelBottomY ? golden.labelBottomY + 2 : 0);
+  const lineTopY = hasObserved ? 34 : 26;
   if (selPt) {
     if (selIsPastObs) {
       markerMarkup =

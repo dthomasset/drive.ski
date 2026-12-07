@@ -237,7 +237,6 @@ html, body {
 @media (forced-colors: active) {
   .ds-golden-band { fill: none; stroke: Highlight; stroke-width: 1; stroke-dasharray: 2 2; }
   .ds-golden-cap { stroke: Highlight; opacity: 1; }
-  .ds-golden-label { fill: CanvasText; opacity: 1; }
 }
 .ds-delta { font-weight: 600; }
 .ds-delta--fast { color: var(--green); }
