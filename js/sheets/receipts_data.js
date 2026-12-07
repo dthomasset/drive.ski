@@ -26,24 +26,40 @@ export function resolveTodayIso(receipts) {
   return m ? m[1] : null;
 }
 
+/**
+ * Format a window or hour string like "7:00 AM - 8:00 AM" into crisp,
+ * unambiguous clock text ("7 AM", "6:30 AM", "4 PM").
+ */
+export function formatClockLabel(windowOrHour) {
+  const m = String(windowOrHour || '').match(/^(\d{1,2}):(\d{2})\s*([AP]M)/i);
+  if (!m) return '';
+  const hr = Number(m[1]);
+  const min = m[2];
+  const meridiem = m[3].toUpperCase();
+  return min === '00' ? `${hr} ${meridiem}` : `${hr}:${min} ${meridiem}`;
+}
+
 export function shortTripTitle(label, windowOrHour) {
   const clean = String(label || 'Corridor')
     .replace(/^I-70\s+WB\s*->\s*/i, '')
     .replace(/\s*->\s*I-70\s+EB$/i, ' → Home')
     .replace(/Breckenridge/gi, 'Breck')
+    .replace(/Copper Mountain/gi, 'Copper')
+    .replace(/Arapahoe Basin/gi, 'A-Basin')
     .replace(/->/g, '→')
     .trim();
-  const hrMatch = String(windowOrHour || '').match(/^(\d{1,2}:\d{2}\s*[AP]M)/i);
-  const clock = hrMatch ? hrMatch[1] : '';
+  const clock = formatClockLabel(windowOrHour);
   return clock ? `${clean} · ${clock}` : clean;
 }
 
 export function shortCorridorGroup(label) {
   const s = String(label || 'Corridor');
-  if (/->\s*I-70\s+EB/i.test(s) || /\bEB\b/i.test(s)) return 'Going Home (I-70 EB)';
+  if (/->\s*I-70\s+EB/i.test(s) || /\bEB\b/i.test(s)) return 'Going Home';
   return s
     .replace(/I-70\s+WB\s*->\s*/i, 'I-70 → ')
     .replace(/Breckenridge/gi, 'Breck')
+    .replace(/Copper Mountain/gi, 'Copper')
+    .replace(/Arapahoe Basin/gi, 'A-Basin')
     .replace(/->/g, '→')
     .trim();
 }
@@ -53,7 +69,7 @@ export function formatShortIsoDay(isoDate) {
   if (!m) return '';
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const mo = months[Number(m[2]) - 1];
-  return mo ? `${mo} ${m[3]}` : '';
+  return mo ? `${mo} ${Number(m[3])}` : '';
 }
 
 function cleanPlainLine(text) {
@@ -148,13 +164,30 @@ export function summarizeReceiptsScope(receipts) {
     statusNote = `${currentBuildCount} settled ${currentBuildCount === 1 ? 'check' : 'checks'} on the updated timing model so far. ${archiveCount} pre-fix archive ${archiveCount === 1 ? 'check' : 'checks'}${arcFalsePart} are kept separately in receipts.json.`;
   }
 
+  const currentClosureSc = curBlock?.closure_scorecard || (!isAwaitingCurrent ? receipts?.closure_scorecard : null);
+  const rawClosureEvents = currentClosureSc?.quarantined_closure_slots ?? currentClosureSc?.closure_events ?? currentClosureSc?.closure_slots ?? 0;
+  const closureEvents = isAwaitingCurrent ? 0 : Math.max(0, Math.round(Number(rawClosureEvents) || 0));
+  const rawClosureHits = currentClosureSc?.closure_hits ?? currentClosureSc?.hits;
+  const closureHits =
+    !isAwaitingCurrent && rawClosureHits !== undefined && rawClosureHits !== null && Number.isFinite(Number(rawClosureHits))
+      ? Math.max(0, Math.round(Number(rawClosureHits)))
+      : null;
+
+  const pendingDates = [...new Set(pendingRaw.map((p) => String(p?.target_date || '')).filter(Boolean))];
+  const pendingDateLabel = pendingDates.length === 1 ? formatShortIsoDay(pendingDates[0]) : '';
+  const pendingHasCurrentBuild = pendingRaw.some((p) => p?.is_current_build === true);
+
   return {
     mode,
     currentBuildCount,
     archiveCount,
     archiveFalseClosures,
     currentFalseClosures,
+    closureEvents,
+    closureHits,
     pendingCount,
+    pendingDateLabel,
+    pendingHasCurrentBuild,
     archiveMaeMin,
     archiveWithin15Pct,
     statusNote,

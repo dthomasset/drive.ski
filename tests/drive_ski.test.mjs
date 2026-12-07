@@ -2071,7 +2071,7 @@ test('curve peakFill color threshold aligns with curveDelayMin on route-aligned 
   assert.match(amberSvg, /fill="#b45309"[^>]*>1h55m<\/text>/);
 });
 
-test('Receipts modal separates pre-fix archive from updated-model tracking and renders daily sentence + false closures honestly', () => {
+test('Receipts modal renders Option B diverging target table, clear AM/PM metrics, and collapsible prior-model archive honestly', () => {
   const awaitingReceipts = {
     local_time: '2026-12-06 20:30 MST',
     summary: {
@@ -2118,31 +2118,40 @@ test('Receipts modal separates pre-fix archive from updated-model tracking and r
   assert.equal(scope.mode, 'awaiting_current_build');
   assert.equal(scope.archiveCount, 87);
   assert.equal(scope.archiveFalseClosures, 21);
+  assert.equal(scope.pendingDateLabel, 'Dec 7');
 
   const subEl = { textContent: '' };
   const rangeBtn = { textContent: '', setAttribute: () => {}, onclick: null };
   const bodyEl = { innerHTML: '', querySelectorAll: () => [] };
   renderReceiptsSheetContent({ rangeBtn, subEl, bodyEl, receipts: awaitingReceipts, rangeKey: 'today' });
-  assert.match(subEl.textContent, /Updated model live · 2 locked calls pending/);
-  assert.match(bodyEl.innerHTML, /Updated model tracking live/);
-  assert.match(bodyEl.innerHTML, /87 pre-fix archive checks \(including 21 false closure calls\)/);
-  assert.match(bodyEl.innerHTML, /Locked Ahead · Updated Model/);
-  assert.match(bodyEl.innerHTML, /Dec 07 · 56m predicted/);
-  assert.match(bodyEl.innerHTML, /Pre-Fix Archive/);
-  assert.match(bodyEl.innerHTML, /\(pre-fix archive\)/);
+  assert.match(subEl.textContent, /New model live · awaiting first graded trips/);
+  // Zero prose callout banners or pill spam
+  assert.doesNotMatch(bodyEl.innerHTML, /ds-note-box|ds-rc-tag/);
+  // Clear 2-metric KPI strip + unambiguous AM/PM clock labels (never "7a")
+  assert.match(bodyEl.innerHTML, /Locked for Dec 7/);
+  assert.match(bodyEl.innerHTML, /Graded on new model/);
+  assert.match(bodyEl.innerHTML, /Breck · 7 AM/);
+  assert.match(bodyEl.innerHTML, /Vail · 7 AM/);
+  assert.doesNotMatch(bodyEl.innerHTML, /\b7a\b|\b5p\b/);
+  // Honest collapsible prior-model disclosure with diverging target table inside
+  assert.match(bodyEl.innerHTML, /<details class="ds-rc-archive">/);
+  assert.match(bodyEl.innerHTML, /Prior model \(87\) · 27% within 15m · ±23m · 21 false closures/);
+  assert.match(bodyEl.innerHTML, /1h33m → 38m/);
+  assert.match(bodyEl.innerHTML, /-55m/);
+  assert.match(bodyEl.innerHTML, /ds-rc-lollipop/);
+
+  // Switching to Last week while awaiting auto-expands the prior-model corridor table
+  renderReceiptsSheetContent({ rangeBtn, subEl, bodyEl, receipts: awaitingReceipts, rangeKey: 'week' });
+  assert.match(bodyEl.innerHTML, /<details class="ds-rc-archive" open>/);
+  assert.match(bodyEl.innerHTML, /Going Home/);
 
   const supp = buildReceiptsSupplements(awaitingReceipts);
   assert.equal(supp.horizonsAreArchive, true);
   assert.equal(supp.dailyAreArchive, true);
   assert.equal(supp.dailySummaries[0].sentence, 'Called 1h26m, drove 1h07m (-19m)');
   assert.match(supp.closureNotice, /Pre-fix archive logged 21 false closure calls/);
-  const { horizonHtml, closureHtml, dailyHtml } = renderReceiptsSupplementsHtml(awaitingReceipts);
-  assert.match(horizonHtml, /Pre-Fix Archive · By Horizon/);
-  assert.match(closureHtml, /21 false closure calls/);
-  assert.match(dailyHtml, /Pre-Fix Archive · Daily Summary/);
-  assert.match(dailyHtml, /Called 1h26m, drove 1h07m \(-19m\)/);
 
-  // Once current-build trips settle alongside a larger archive, plot scores ONLY current-build rows
+  // Once current-build trips settle alongside a larger archive, KPIs + diverging table score ONLY current-build rows
   const mixedReceipts = {
     ...awaitingReceipts,
     summary: { model_rev: 'e47d5017', metrics_scope: 'current_build', current_build_count: 2, archive_count: 87, archive_false_closure_count: 21 },
@@ -2157,6 +2166,15 @@ test('Receipts modal separates pre-fix archive from updated-model tracking and r
   assert.equal(mixedVm.count, 1);
   assert.equal(mixedVm.maeMin, 3);
   assert.equal(mixedVm.within15Pct, 100);
+
+  renderReceiptsSheetContent({ rangeBtn, subEl, bodyEl, receipts: mixedReceipts, rangeKey: 'today' });
+  // Small sample uses honest "1 of 1" rather than misleading "100%"
+  assert.match(bodyEl.innerHTML, />1 of 1</);
+  assert.match(bodyEl.innerHTML, />Within 15 min</);
+  assert.match(bodyEl.innerHTML, />±3m</);
+  assert.match(bodyEl.innerHTML, />False closures</);
+  assert.match(bodyEl.innerHTML, /56m → 59m/);
+  assert.match(bodyEl.innerHTML, /\+3m/);
 });
 
 test('URL, geohash, GPS, and XSS hardening recover gracefully on garbage params and out-of-Colorado coordinates', () => {

@@ -490,21 +490,6 @@ async function renderReceiptsSheet() {
       renderReceiptsSheet();
     },
   });
-
-  const { horizonHtml, closureHtml, dailyHtml } = renderReceiptsSupplementsHtml(receipts);
-  const plotWrap = body.querySelector('.ds-rc-plot-sec') || body.querySelector('.ds-rc-plot')?.parentElement;
-  if (horizonHtml && plotWrap) {
-    plotWrap.insertAdjacentHTML('beforebegin', horizonHtml);
-  } else if (horizonHtml) {
-    body.insertAdjacentHTML('afterbegin', horizonHtml);
-  }
-  const foot = body.querySelector('.ds-why-foot');
-  const tailHtml = `${closureHtml}${dailyHtml}`;
-  if (tailHtml && foot) {
-    foot.insertAdjacentHTML('beforebegin', tailHtml);
-  } else if (tailHtml) {
-    body.insertAdjacentHTML('beforeend', tailHtml);
-  }
 }
 
 function selectHour(hr) {
@@ -553,6 +538,7 @@ function renderAll() {
       localTime: vm.localTime,
     });
     freshEl.hidden = !fresh.isStale;
+    freshEl.classList.toggle('ds-fresh--stale', fresh.isStale);
     freshEl.textContent = fresh.isStale ? fresh.text : '';
   }
 
