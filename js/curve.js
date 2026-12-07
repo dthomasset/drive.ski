@@ -233,7 +233,11 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
   const minDur = Math.min(...allDurs);
   const maxDur = Math.max(...allDurs);
   const freeFlowS = Math.min(
-    ...hourly.map((h) => Math.max(MIN_FREE_FLOW_S, h.durationS - Math.max(0, Number(h.delayMin) || 0) * 60)),
+    ...hourly.map((h) => {
+      const refDurS = Number.isFinite(h.curveForecastS) ? h.curveForecastS : h.durationS;
+      const refDelayMin = Number.isFinite(h.curveDelayMin) ? h.curveDelayMin : (Number(h.delayMin) || 0);
+      return Math.max(MIN_FREE_FLOW_S, refDurS - Math.max(0, refDelayMin) * 60);
+    }),
   );
   const yMin = Math.max(0, Math.min(minDur, freeFlowS) * Y_MIN_FREE_FLOW_RATIO);
   const minProportionalSpan = Math.max(Y_MIN_SPAN_S, freeFlowS * Y_SPAN_FREE_FLOW_RATIO);

@@ -883,9 +883,49 @@ test('observed actuals resolve door-to-door per geohash and render Option 3 soli
   assert.equal(b6.routeShort, 'US-6');
   assert.equal(b6.actualGateway, 'g_i70_morrison');
   assert.equal(b6.curveForecastS, bFeeders.g_i70_morrison.feederS + 5600);
+  assert.equal(b6.curveDelayMin, 22);
   assert.notEqual(b6.curveForecastS, b6.durationS);
   assert.equal(b7.routeShort, 'US-6');
   assert.equal(b7.curveForecastS, b7.durationS);
+  assert.equal(b7.curveDelayMin, 14);
+
+  // All-past Passed view: Free flow dashed line aligns with the plotted radar route (I-70), not faster unmeasured US-6
+  const allPastFeed = makeSyntheticResortFeed({
+    route_days: [
+      {
+        date: '2026-12-06',
+        day_label: 'Sun Dec 06',
+        horizon_days: 0,
+        day_kind: 'weekend',
+        is_holiday: false,
+        wb: {
+          g_us6_golden: {
+            route: 'US-6 Clear Creek',
+            dist_m: 98000,
+            hours: [
+              { h: 6, m_s: 5200, lo_s: 4900, hi_s: 5500, d_m: 12, st: 'OPEN', cl: false, cf: 82, sn: 1, tc: -8, r: 'light snow', past: true },
+              { h: 7, m_s: 5300, lo_s: 5000, hi_s: 5600, d_m: 14, st: 'OPEN', cl: false, cf: 82, sn: 1, tc: -8, r: 'light snow', past: true },
+            ],
+          },
+          g_i70_morrison: {
+            route: 'I-70 Floyd Hill',
+            dist_m: 100000,
+            hours: [
+              { h: 6, m_s: 5600, lo_s: 5300, hi_s: 6000, d_m: 10, st: 'OPEN', cl: false, cf: 86, sn: 1, tc: -8, r: 'floyd hill', past: true, act_s: 5200, act_st: 'settled', act_cov: 86 },
+              { h: 7, m_s: 5700, lo_s: 5400, hi_s: 6100, d_m: 12, st: 'OPEN', cl: false, cf: 86, sn: 1, tc: -8, r: 'floyd hill', past: true, act_s: 5150, act_st: 'settled', act_cov: 86 },
+            ],
+          },
+        },
+        eb: {},
+      },
+    ],
+  });
+  const vmAllPast = buildTripViewModel({ resortFeed: allPastFeed, feeders, geohash: boulderHash, dir: 'wb', dateIso: '2026-12-06' });
+  const expectedI70FfHuman = formatDurationHuman(bFeeders.g_i70_morrison.feederS + 5600 - 10 * 60);
+  const wrongUs6FfHuman = formatDurationHuman(bFeeders.g_us6_golden.feederS + 5200 - 12 * 60);
+  assert.notEqual(expectedI70FfHuman, wrongUs6FfHuman);
+  const passedSvg = buildWaveCurveSvg({ vm: vmAllPast, activePt: null, isScrubbed: false });
+  assert.match(passedSvg.svg, new RegExp(`Free flow ${expectedI70FfHuman}`));
 });
 
 test('receipts sheet globs observations within 10m on Today and switches to 5m Scale B histogram at volume', () => {

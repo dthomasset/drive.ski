@@ -544,6 +544,10 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta, localTime =
       win.past && actualS !== null && obsCand && Number.isFinite(obsCand.totalS)
         ? obsCand.totalS
         : win.totalS;
+    const curveDelayMin =
+      win.past && actualS !== null && obsCand && Number.isFinite(obsCand.delayMin)
+        ? obsCand.delayMin
+        : win.delayMin;
 
     return {
       hour: hr,
@@ -552,6 +556,7 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta, localTime =
       durationS: win.totalS,
       durationHuman: win.durationHuman,
       curveForecastS,
+      curveDelayMin,
       delayMin: win.delayMin,
       loS: win.loS,
       hiS: win.hiS,
@@ -658,6 +663,7 @@ function solveFallbackFromHubSummary(resortFeed, dayMeta, dir, hubId) {
       durationS: pt.duration_s,
       durationHuman: pt.duration_human || formatDurationHuman(pt.duration_s),
       curveForecastS: pt.duration_s,
+      curveDelayMin: pt.delay_min ?? 0,
       delayMin: pt.delay_min ?? 0,
       loS: pt.lo_s ?? pt.duration_s,
       hiS: pt.hi_s ?? pt.duration_s,
