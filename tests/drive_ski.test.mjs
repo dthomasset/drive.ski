@@ -1363,6 +1363,16 @@ test('plain-English Why sheet renders road conditions, Attributed minutes, and p
     ['Clear road 1h20m', 'Weekend traffic +12m', 'Light snow · 5°F +6m'],
   );
 
+  // Friday dayKind labels traffic explicitly as Friday traffic
+  const friBreakdown = buildTimeBreakdown(
+    { durationS: 5400, durationHuman: '1h30m', delayMin: 10, tempC: -4.0, snowMmH: 0, attr: { t: 10, w: 0, l: 0 } },
+    { date: { key: 'outlook', date: '2026-12-11', shortLabel: 'Fri Dec 11', dayKind: 'friday' } },
+  );
+  assert.deepEqual(
+    friBreakdown.segments.map((s) => s.label),
+    ['Clear road · 25°F 1h20m', 'Friday traffic +10m'],
+  );
+
   // Sensible jump suppresses 4h wait to save 13m, allows 20m+ savings
   const satBody = { innerHTML: '', querySelector: () => null };
   const satHourly = [

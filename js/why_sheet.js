@@ -61,10 +61,12 @@ function alertSeverityRank(alert) {
 function resolveTrafficRowLabel(dateMeta) {
   if (dateMeta?.isHoliday || dateMeta?.dayKind === 'holiday') return 'Holiday traffic';
   if (dateMeta?.dayKind === 'weekend') return 'Weekend traffic';
+  if (dateMeta?.dayKind === 'friday') return 'Friday traffic';
   if (dateMeta?.date) {
     const dt = new Date(`${dateMeta.date}T12:00:00Z`);
     const dow = dt.getUTCDay();
     if (dow === 0 || dow === 6) return 'Weekend traffic';
+    if (dow === 5) return 'Friday traffic';
   }
   return 'Typical traffic';
 }

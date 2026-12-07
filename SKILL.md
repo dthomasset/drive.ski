@@ -38,7 +38,7 @@ All 5 tools return 100% `snake_case` `structuredContent` matching their declared
 
 ## 3. Mandatory Honesty & Safety Guardrails
 
-1. **Always check `data_quality` and `caveat`:** Covered secondary canyons report `public_telemetry_sources` (`live_cam_cv`, `transit_probe`, `plow_probe`). Whenever `data_quality` is `medium`, `partial`, or `low_unmeasured`, surface `caveat` directly; if `data_quality` is `low_unmeasured`, state explicitly that times reflect free-flow baselines plus active alerts/closures only.
+1. **Always check `data_quality` and `caveat`:** Covered secondary canyons report `public_telemetry_sources` (`live_cam_cv`, `transit_probe`, `plow_probe`, `still_cam_cv`), and daily curves classify `day_kind` as `weekday`, `friday`, `weekend`, or `holiday`. Whenever `data_quality` is `medium`, `partial`, or `low_unmeasured`, surface `caveat` directly; if `data_quality` is `low_unmeasured`, state explicitly that times reflect free-flow baselines plus active alerts/closures only.
 2. **Surface fallback notes transparently:** Whenever `origin_fallback`, `date_fallback`, or `direction_fallback` is `true`, report the fallback `*_note` and `valid_dates` explicitly to the user.
 3. **Respect `verdict: "WINDOW_PASSED"`:** When today's ski-day window has passed, answer from tomorrow instead of recommending past departure hours.
 4. **Respect `has_evening_town: false`:** Day-only ski areas (`eldora`, `abasin`, `loveland`) close lifts at 4:00 PM with no evening village; never suggest waiting until evening for dinner there.
