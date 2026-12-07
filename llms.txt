@@ -45,12 +45,12 @@ Each `/api/v1/resorts/{slug}.json` file contains:
 
 ## Agent Guardrails & Honesty Rules
 
-- **Always check `resort.data_provenance.caveat` and `data_quality`:** If `data_quality` is `low_unmeasured` (for example, Eldora on CO-119/CO-72), state explicitly that live radar and historical traffic counters are not available on that canyon and that durations reflect free-flow baselines plus active closures/alerts only.
+- **Always check `resort.data_provenance.caveat` and `data_quality`:** Covered secondary canyons report `public_telemetry_sources` (`live_cam_cv`, `transit_probe`, `plow_probe`). If `data_quality` is `low_unmeasured` (when live sensors and historical counters are offline), state explicitly that durations reflect free-flow baselines plus active closures/alerts only.
 - **Respect `verdict: "WINDOW_PASSED"`:** When today's ski-day departure window has passed, use `summaries.tomorrow` instead of suggesting past hours.
 - **Respect `has_evening_town: false`:** Day-only ski areas (`eldora`, `abasin`, `loveland`) close lifts at 4:00 PM with no evening village; never advise waiting until evening at those areas.
 - **Always advise verifying live road closures and traction laws before departing.**
 
 ## Attribution & License
 
-- Sources: CDOT Wavetronix Radar / OpenTMS Incidents / RWIS / OTIS 3-year counts; live highway flow sensors; NOAA/NWS Forecasts & Active Alerts (17 U.S.C. 105 Public Domain); OpenStreetMap / OSRM road baselines (ODbL Produced Works).
+- Sources: CDOT Wavetronix Radar / OpenTMS Incidents / OTIS 3-year counts; public camera computer vision & RTD/Bustang/CDOT plow telemetry; NOAA/NWS Forecasts & Active Alerts (17 U.S.C. 105 Public Domain); OpenStreetMap / OSRM road baselines (ODbL Produced Works).
 - Provided AS IS with zero SLA.

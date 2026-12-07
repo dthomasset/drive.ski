@@ -151,6 +151,24 @@ function formatFreshAge(freshnessS) {
   return `${Math.round(freshnessS / 60)}m ago`;
 }
 
+const PUBLIC_SOURCE_LABELS = {
+  live_cam_cv: 'Cam CV',
+  transit_probe: 'Transit',
+  plow_probe: 'Plow',
+  cdot_radar: 'Radar',
+};
+
+function formatLiveSourceFreshLabel(liveRoute, fallbackFreshnessS) {
+  const freshTxt = formatFreshAge(liveRoute?.freshness_s ?? fallbackFreshnessS);
+  const tiers = Array.isArray(liveRoute?.source_tiers) && liveRoute.source_tiers.length > 0
+    ? liveRoute.source_tiers
+    : (liveRoute?.source && liveRoute.source !== 'unmeasured' && liveRoute.source !== 'cdot_radar'
+      ? String(liveRoute.source).split('+')
+      : []);
+  const labels = tiers.map((t) => PUBLIC_SOURCE_LABELS[t]).filter(Boolean);
+  return labels.length > 0 ? `${labels.join(' + ')} · ${freshTxt}` : freshTxt;
+}
+
 function minFreshnessS(...vals) {
   const valid = vals.filter((v) => Number.isFinite(v));
   return valid.length > 0 ? Math.min(...valid) : null;
@@ -389,7 +407,7 @@ function buildStandaloneRouteSegments(liveRoute, routeKey, resort, dir, fallback
       routeKey,
       title: dir === 'wb' ? `Live ${routeLabel} to ${destName}` : `Live ${routeLabel} from ${destName}`,
       dirLabel: dir === 'wb' ? 'Westbound' : 'Eastbound',
-      freshLabel: formatFreshAge(liveRoute.freshness_s),
+      freshLabel: formatLiveSourceFreshLabel(liveRoute, fallbackLiveDir?.freshness_s),
       leftLabel: dir === 'wb' ? fromLbl : toLbl,
       midLabel: midLbl,
       rightLabel: dir === 'wb' ? toLbl : fromLbl,
@@ -489,7 +507,7 @@ function buildUs6PlusI70Segments(liveDir, resort, dir, liveUs6, activePt) {
   return {
     unmeasured: false, corridorId: 'US-6', routeKey: 'g_us6_golden', title: dirTitle,
     dirLabel: dir === 'wb' ? 'Westbound' : 'Eastbound',
-    freshLabel: formatFreshAge(minFreshnessS(liveDir?.freshness_s, liveUs6?.freshness_s)),
+    freshLabel: formatLiveSourceFreshLabel(liveUs6, minFreshnessS(liveDir?.freshness_s, liveUs6?.freshness_s)),
     leftLabel: dir === 'wb' ? eastEnd : westEnd, midLabel: i70Slice ? 'US-6 Jct (MP 244)' : '',
     rightLabel: dir === 'wb' ? westEnd : eastEnd,
     ribbon: dir === 'wb' ? [...us6Ribbon, ...i70Ribbon] : [...i70Ribbon, ...us6Ribbon],

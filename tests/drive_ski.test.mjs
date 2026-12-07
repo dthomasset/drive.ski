@@ -1315,6 +1315,8 @@ test('public repository files contain zero em-dashes, PII, or banned vendor/ML/C
     'about.html',
     'agents.html',
     'SKILL.md',
+    'llms.txt',
+    'README.md',
     'robots.txt',
     'sitemap.xml',
     '404.html',
@@ -1343,6 +1345,7 @@ test('public repository files contain zero em-dashes, PII, or banned vendor/ML/C
     /\bthomasset\b/i,
     /open-meteo/i,
     /cotrip\.org/i,
+    /\bRWIS\b/,
     /photon\.komoot\.io/i,
     /honest disclosure/i,
     /Search exact street via OpenStreetMap/i,
@@ -1575,4 +1578,143 @@ test('golden windows balance slope time vs road delay across unimodal, bimodal, 
     isScrubbed: false,
   });
   assert.match(obsSvg.svg, /class="ds-golden-band"[^>]*y="24"/);
+});
+
+test('clean-room eldora medium provenance suppresses Unmeasured canyon and formats Cam CV / Transit / Plow labels', () => {
+  const feeders = makeSyntheticFeeders();
+  const boulderHash = encodeGeohash(40.0, -105.3, 6);
+  const eldoraBase = {
+    schema_version: '2.0',
+    local_time: '2026-12-06 07:15 MST',
+    resort: {
+      slug: 'eldora',
+      name: 'Eldora',
+      short: 'Eldora',
+      corridor_id: 'CO-119',
+      lat: 39.9372,
+      lon: -105.5832,
+      resort_type: 'day_area',
+      has_evening_town: false,
+      lift_open: '08:30',
+      lift_close: '16:00',
+      escape_note: 'CO-72 Coal Creek is an alternate canyon approach.',
+      data_provenance: {
+        data_quality: 'medium',
+        traffic_model: 'live_cam_cv+transit_probe',
+        public_telemetry_sources: ['live_cam_cv', 'transit_probe'],
+        caveat: 'Live camera CV, transit probes active on CO-119; incidents and closures remain monitored.',
+      },
+    },
+    live_corridor: {
+      wb: { status: 'NO_DATA', has_closure: false, mean_mph: null, coverage_pct: 0.0 },
+      eb: { status: 'NO_DATA', has_closure: false, mean_mph: null, coverage_pct: 0.0 },
+    },
+    live_routes: {
+      wb: {
+        g_co119_boulder: {
+          corridor_id: 'CO-119',
+          label: 'CO-119 Boulder Cyn',
+          from_label: 'Boulder',
+          mid_label: 'Nederland',
+          to_label: 'Eldora',
+          status: 'FLOWING',
+          has_closure: false,
+          measured: true,
+          source: 'live_cam_cv+transit_probe+plow_probe',
+          source_tiers: ['live_cam_cv', 'transit_probe', 'plow_probe'],
+          mean_mph: 34,
+          min_mph: 31,
+          free_flow_mph: 40,
+          delay_min: 0,
+          detector_count: 3,
+          freshness_s: 120,
+          stations: [
+            { label: 'Broadway & Canyon', mp: 38.0, mph: 32, ff_mph: 40, status: 'FLOWING' },
+            { label: 'RTD NB (WB)', mp: 28.0, mph: 35, ff_mph: 40, status: 'FLOWING' },
+            { label: 'CDOT Plow (WB)', mp: 21.0, mph: 31, ff_mph: 40, status: 'FLOWING' },
+          ],
+          incidents: [],
+        },
+      },
+      eb: {},
+    },
+    active_alerts: [],
+    route_days: [
+      {
+        date: '2026-12-06',
+        day_label: 'Sun Dec 06',
+        horizon_days: 0,
+        day_kind: 'weekend',
+        is_holiday: false,
+        wb: {
+          g_co119_boulder: {
+            route: 'CO-119 Boulder Cyn',
+            dist_m: 33500,
+            hours: [
+              { h: 7, m_s: 2220, lo_s: 2050, hi_s: 2500, d_m: 0, st: 'OPEN', cl: false, cf: 55, sn: 0.0, tc: -2.0, r: 'live flow', past: false },
+              { h: 8, m_s: 2220, lo_s: 2050, hi_s: 2500, d_m: 0, st: 'OPEN', cl: false, cf: 52, sn: 0.0, tc: -1.0, r: 'clear window', past: false },
+            ],
+          },
+        },
+        eb: {},
+      },
+    ],
+  };
+
+  const vmCovered = buildTripViewModel({
+    resortFeed: eldoraBase,
+    feeders,
+    geohash: boulderHash,
+    dir: 'wb',
+    dateIso: '2026-12-06',
+  });
+  assert.equal(vmCovered.resort.dataQuality, 'medium');
+  assert.deepEqual(vmCovered.resort.publicTelemetrySources, ['live_cam_cv', 'transit_probe']);
+  assert.notEqual(vmCovered.alertHeadline, 'Unmeasured canyon');
+  assert.notEqual(resolveHourAlert(vmCovered, vmCovered.hourly[0]).headline, 'Unmeasured canyon');
+
+  const seg = buildCorridorSegments(vmCovered.liveCorridor, vmCovered.resort, 'wb', {
+    activePt: vmCovered.hourly[0],
+    liveRoutes: vmCovered.liveRoutes,
+  });
+  assert.equal(seg.unmeasured, false);
+  assert.equal(seg.freshLabel, 'Cam CV + Transit + Plow · 2m ago');
+
+  const mockBody = { innerHTML: '', querySelector: () => null };
+  const mockTitle = { textContent: '' };
+  const mockSub = { textContent: '' };
+  renderWhySheetContent({
+    titleEl: mockTitle,
+    subEl: mockSub,
+    bodyEl: mockBody,
+    vm: vmCovered,
+    activePt: vmCovered.hourly[0],
+  });
+  assert.match(mockBody.innerHTML, /Cam CV \+ Transit \+ Plow/);
+  assert.doesNotMatch(mockBody.innerHTML, /Unmeasured canyon|TomTom|\bHERE\b|virtual_detectors|\u2014/i);
+
+  // Unmeasured fallback still renders "Unmeasured canyon" for low_unmeasured
+  const eldoraUnmeasured = {
+    ...eldoraBase,
+    resort: {
+      ...eldoraBase.resort,
+      data_provenance: {
+        data_quality: 'low_unmeasured',
+        traffic_model: 'free_flow_unmeasured',
+        public_telemetry_sources: [],
+        caveat: 'No live CDOT radar speed sensors on CO-119.',
+      },
+    },
+    live_routes: { wb: {}, eb: {} },
+  };
+  const vmUnmeasured = buildTripViewModel({
+    resortFeed: eldoraUnmeasured,
+    feeders,
+    geohash: boulderHash,
+    dir: 'wb',
+    dateIso: '2026-12-06',
+  });
+  assert.equal(vmUnmeasured.alertHeadline, 'Unmeasured canyon');
+  assert.equal(resolveHourAlert(vmUnmeasured, vmUnmeasured.hourly[0]).headline, 'Unmeasured canyon');
+  assert.deepEqual(vmUnmeasured.resort.publicTelemetrySources, []);
 });

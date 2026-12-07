@@ -174,7 +174,7 @@
       <section class="ds-doc-sec">
         <h2>Honesty guardrails for agents</h2>
         <ul class="ds-doc-list">
-          <li><strong>Read <span class="ds-code">resort.data_provenance.caveat</span>:</strong> When <span class="ds-code">data_quality</span> is <span class="ds-code">low_unmeasured</span> (for example Eldora on CO-119/CO-72), state explicitly that live radar and historical traffic counters are absent and times reflect free-flow baselines plus active alerts/closures.</li>
+          <li><strong>Read <span class="ds-code">resort.data_provenance.caveat</span>:</strong> Covered secondary canyons expose <span class="ds-code">public_telemetry_sources</span> (<span class="ds-code">live_cam_cv</span>, <span class="ds-code">transit_probe</span>, <span class="ds-code">plow_probe</span>). When <span class="ds-code">data_quality</span> is <span class="ds-code">low_unmeasured</span>, state explicitly that live sensors and historical traffic counters are absent and times reflect free-flow baselines plus active alerts/closures.</li>
           <li><strong>Respect <span class="ds-code">verdict: "WINDOW_PASSED"</span>:</strong> When today's ski window has passed, read <span class="ds-code">summaries.tomorrow</span> instead of suggesting past hours.</li>
           <li><strong>Respect <span class="ds-code">has_evening_town: false</span>:</strong> Day-only areas (<span class="ds-code">eldora</span>, <span class="ds-code">abasin</span>, <span class="ds-code">loveland</span>) close at 4:00 PM with no evening village; never suggest waiting until evening there.</li>
           <li><strong>Safety verification:</strong> Always remind drivers to verify live road closures and traction laws before departing.</li>
@@ -184,7 +184,7 @@
       <section class="ds-doc-sec">
         <h2>Attribution &amp; terms</h2>
         <p>
-          Public &amp; live highway sources: CDOT Wavetronix / OpenTMS / RWIS / OTIS; NOAA / NWS (17 U.S.C. 105 Public Domain); US Census 2024 Gazetteer (Public Domain); live flow sensors; OpenStreetMap / OSRM road baselines (ODbL Produced Works). Provided AS IS with zero SLA. See <a href="about.html" class="ds-link">About &amp; Privacy</a> for how location privacy works.
+          Public &amp; live highway sources: CDOT Wavetronix / OpenTMS / OTIS; public camera computer vision &amp; RTD/Bustang/CDOT plow telemetry; NOAA / NWS (17 U.S.C. 105 Public Domain); US Census 2024 Gazetteer (Public Domain); OpenStreetMap / OSRM road baselines (ODbL Produced Works). Provided AS IS with zero SLA. See <a href="about.html" class="ds-link">About &amp; Privacy</a> for how location privacy works.
         </p>
       </section>
     </main>

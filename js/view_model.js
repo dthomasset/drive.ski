@@ -877,6 +877,7 @@ export function buildTripViewModel({ resortFeed, feeders = null, geohash = DEFAU
       escapeNote: resortFeed.resort.escape_note || '',
       dataQuality: prov.data_quality || 'high',
       trafficModel: prov.traffic_model || '',
+      publicTelemetrySources: Array.isArray(prov.public_telemetry_sources) ? prov.public_telemetry_sources : [],
       caveat: prov.caveat || '',
       liftOpen: resortFeed.resort.lift_open || '',
       liftClose: resortFeed.resort.lift_close || '',
