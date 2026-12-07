@@ -131,5 +131,5 @@
   <!-- Honest Attribution & Coverage Footer -->
   <line x1="76" y1="530" x2="1124" y2="530" stroke="#ece8df" stroke-width="1.2"/>
   <text x="76" y="567" font-family="-apple-system, BlinkMacSystemFont, 'Noto Sans', Arial, sans-serif" font-size="16.5" font-weight="500" fill="#4b5563">CDOT Wavetronix Radar · OpenTMS Closures · NOAA / NWS Forecasts</text>
-  <text x="1124" y="567" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Noto Sans', Arial, sans-serif" font-size="16.5" font-weight="700" fill="#111318">10 Colorado Resorts · Zero Cookies</text>
+  <text x="1124" y="567" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Noto Sans', Arial, sans-serif" font-size="16.5" font-weight="700" fill="#111318">9 Colorado Resorts · Zero Cookies</text>
 </svg>

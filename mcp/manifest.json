@@ -8,7 +8,7 @@
   "tools": [
     {
       "name": "get_ski_departure",
-      "description": "Compute the best departure or return time, arrive-by recommendation, hourly forecast travel-time range (low_s to high_s), multi-gateway route, live corridor controls, and drive.ski short_url for 10 Colorado ski resorts. Include short_url in replies so drivers can inspect the curve.",
+      "description": "Compute the best departure or return time, arrive-by recommendation, hourly forecast travel-time range (low_s to high_s), multi-gateway route, live corridor controls, and drive.ski short_url for 9 Colorado ski resorts. Include short_url in replies so drivers can inspect the curve.",
       "annotations": {
         "title": "Get Colorado Ski Departure Timing",
         "readOnlyHint": true,
@@ -21,7 +21,7 @@
         "properties": {
           "resort": {
             "type": "string",
-            "description": "Resort slug or name. Canonical slugs: breck, keystone, copper, vail, bc, abasin, loveland, wp, eldora, steamboat (aliases like Breckenridge or Mary Jane are accepted)."
+            "description": "Resort slug or name. Canonical slugs: breck, keystone, copper, vail, bc, abasin, loveland, wp, eldora (aliases like Breckenridge or Mary Jane are accepted)."
           },
           "origin": {
             "type": "string",
@@ -520,7 +520,7 @@
     },
     {
       "name": "list_resorts",
-      "description": "List all 10 supported Colorado ski resorts on drive.ski with pass affiliations, lift hours, resort type, data_quality provenance flags, and live corridor status.",
+      "description": "List all 9 supported Colorado ski resorts on drive.ski with pass affiliations, lift hours, resort type, data_quality provenance flags, and live corridor status.",
       "annotations": {
         "title": "List Supported Colorado Ski Resorts",
         "readOnlyHint": true,

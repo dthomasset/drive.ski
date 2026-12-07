@@ -83,7 +83,7 @@ Every element on the primary screen must earn its pixel:
 - Masthead: Bare `V1` mark (`27x28px`) + `drive.ski` left; `#b45309` uppercase kicker right; `58x4px` `#c8963e` rule below.
 - Headline: Two-line serif in `#111318`.
 - Graphic: Live curve gradient (`#0f766e` -> `#d97706` -> `#b91c1c` -> `#4b5563` -> `#111318`) with `#c8963e` golden window wash and `#0f766e` / `#ecfdf5` clear-window pill.
-- Footer: Honest sensor attribution (`CDOT Wavetronix Radar · OpenTMS Closures · NOAA / NWS Forecasts`) and `10 Colorado Resorts · Zero Cookies`.
+- Footer: Honest sensor attribution (`CDOT Wavetronix Radar · OpenTMS Closures · NOAA / NWS Forecasts`) and `9 Colorado Resorts · Zero Cookies`.
 
 ---
 

@@ -12,7 +12,7 @@ const BASE32_MAP = Object.fromEntries(
 
 const DEFAULT_SLUGS = new Set([
   'breck', 'keystone', 'copper', 'vail', 'bc',
-  'abasin', 'loveland', 'wp', 'eldora', 'steamboat',
+  'abasin', 'loveland', 'wp', 'eldora',
 ]);
 
 const RESORT_ALIASES = {
@@ -33,8 +33,6 @@ const RESORT_ALIASES = {
   winterpark: 'wp',
   'eldora-mountain': 'eldora',
   'eldora-mountain-resort': 'eldora',
-  'steamboat-springs': 'steamboat',
-  'steamboat-resort': 'steamboat',
 };
 
 export const COLORADO_BOUNDS = Object.freeze({

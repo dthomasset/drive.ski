@@ -23,7 +23,7 @@ Requires Node 18+ with zero external npm dependencies. Exposes `get_ski_departur
 ## Public JSON Feeds (Updated Every 15 Minutes)
 
 * Master catalog (1-GET): `https://drive.ski/api/v1/index.json`
-* Per-resort departure timing + 8-day per-gateway mountain legs (`route_days`): `https://drive.ski/api/v1/resorts/{slug}.json` (`breck`, `keystone`, `copper`, `vail`, `bc`, `abasin`, `loveland`, `wp`, `eldora`, `steamboat`)
+* Per-resort departure timing + 8-day per-gateway mountain legs (`route_days`): `https://drive.ski/api/v1/resorts/{slug}.json` (`breck`, `keystone`, `copper`, `vail`, `bc`, `abasin`, `loveland`, `wp`, `eldora`)
 * Front Range 960-node OSRM canyon feeder table: `https://drive.ski/api/v1/feeders.json`
 * US Census 2024 Colorado places & ZIP lookup: `https://drive.ski/api/v1/places.json`
 * Full corridor live snapshot & 8-day outlook: `https://drive.ski/api/v1/corridor.json`

@@ -2,7 +2,7 @@
   "name": "drive-ski-mcp",
   "version": "2.1.0",
   "mcpName": "ski.drive/drive-ski",
-  "description": "Zero-auth MCP server for Drive.Ski: when to leave for 10 Colorado ski resorts and head home.",
+  "description": "Zero-auth MCP server for Drive.Ski: when to leave for 9 Colorado ski resorts and head home.",
   "type": "module",
   "license": "MIT",
   "bin": {

@@ -12,15 +12,15 @@ Use the zero-auth Streamable HTTP MCP endpoint (`https://drive.ski/mcp`, protoco
 All 5 tools return 100% `snake_case` `structuredContent` matching their declared JSON Schema `outputSchema` (normalized in v2.1.0; `content[0].text` is minified JSON; `isError: true` omits `structuredContent`):
 
 * `get_ski_departure(resort, origin, direction, date, arrive_by, confidence_level)`
-  * Supports resort slugs and names (`breck`, `keystone`, `copper`, `vail`, `bc`, `abasin`, `loveland`, `wp`, `eldora`, `steamboat`, plus aliases like `"Breckenridge"` or `"Mary Jane"`).
+  * Supports resort slugs and names (`breck`, `keystone`, `copper`, `vail`, `bc`, `abasin`, `loveland`, `wp`, `eldora`, plus aliases like `"Breckenridge"` or `"Mary Jane"`).
   * `date` supports `YYYY-MM-DD`, ISO timestamps, `"today"`, or `"tomorrow"`.
   * `arrive_by` (`"08:30"`, `"8:30 AM"`, `"17:30"`) with `confidence_level` (`"typical"` or `"conservative"`, using upper forecast travel-time range `high_s`) computes `arrive_by_recommendation` via 15-minute interpolation.
 * `compare_resorts(origin, direction, date, pass, resorts, arrive_by, confidence_level, sort_by)`
-  * Compares and ranks door-to-door ski-day drive times across up to all 10 resorts in a single call, with optional `pass` (`"epic"`, `"ikon"`, `"independent"`), `resorts` subset, `arrive_by`, and `sort_by` (`"duration"`, `"delay"`, `"confidence"`).
+  * Compares and ranks door-to-door ski-day drive times across up to all 9 resorts in a single call, with optional `pass` (`"epic"`, `"ikon"`, `"independent"`), `resorts` subset, `arrive_by`, and `sort_by` (`"duration"`, `"delay"`, `"confidence"`).
 * `get_corridor_status(corridor)`
   * Live directional CDOT radar speeds, C.R.S. 42-4-106 `traction_law_summary` / `chain_law_summary`, `mexl_status`, closures, and NWS alerts. Optional strict corridor filter (`I-70`, `US-6`, `US-285`, `US-40`, `CO-119`, `CO-72`, `US-24`).
 * `list_resorts()`
-  * All 10 supported resorts with `passes`, `pass_season`, lift hours, `data_quality`, and live corridor summary.
+  * All 9 supported resorts with `passes`, `pass_season`, lift hours, `data_quality`, and live corridor summary.
 * `get_accuracy_receipts(detail, limit)`
   * Self-graded CDOT radar accuracy receipts. `detail: "summary"` (default, `<= 5 KB`, `limit: 5`) omits `hourly_postmortems`; `detail: "full"` (up to `limit: 50`) includes detailed postmortems.
 
@@ -30,7 +30,7 @@ All 5 tools return 100% `snake_case` `structuredContent` matching their declared
 * **All-resort 8-day comparison matrix (`<= 160 KB`):** `GET https://drive.ski/api/v1/compare.json`
 * **Master catalog (passes, endpoints):** `GET https://drive.ski/api/v1/index.json`
 * **Single-resort timing:** `GET https://drive.ski/api/v1/resorts/{slug}.json`
-  * Valid slugs: `breck`, `keystone`, `copper`, `vail`, `bc`, `abasin`, `loveland`, `wp`, `eldora`, `steamboat`
+  * Valid slugs: `breck`, `keystone`, `copper`, `vail`, `bc`, `abasin`, `loveland`, `wp`, `eldora`
 * **Custom Front Range neighborhood/ZIP lookup:**
   * `GET https://drive.ski/api/v1/places.json` (US Census Colorado cities, towns, areas, and ZIP codes mapped to 6-char geohashes)
   * `GET https://drive.ski/api/v1/feeders.json` (960-node offline OSRM Front Range mesh to all 6 canyon mouths)

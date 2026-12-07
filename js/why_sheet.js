@@ -424,29 +424,30 @@ export function renderWhySheetContent({ titleEl, subEl, bodyEl, vm, activePt, on
     const ribbonAria = ribbonMeta
       ? `Live route speed breakdown. ${ribbonMeta}.`
       : 'Live route speed breakdown';
-    let midSpanHtml = '';
-    let midTickHtml = '';
-    if (segModel.midLabel) {
-      if (Number.isFinite(segModel.midPct)) {
-        const p = segModel.midPct;
-        const alignCls = p < 32 ? ' ds-ribbon-mid--left' : p > 68 ? ' ds-ribbon-mid--right' : '';
-        const posStyle = p > 68 ? `right:${(100 - p).toFixed(1)}%` : `left:${p.toFixed(1)}%`;
-        midSpanHtml = `<span class="ds-ribbon-mid${alignCls}" style="${posStyle}">${esc(segModel.midLabel)}</span>`;
-        midTickHtml = `<span class="ds-ribbon-mid-tick" style="left:${p.toFixed(1)}%" aria-hidden="true"></span>`;
-      } else {
-        midSpanHtml = `<span>${esc(segModel.midLabel)}</span>`;
-      }
+    const hasGeoMid = Boolean(segModel.midLabel && Number.isFinite(segModel.midPct));
+    const inlineMidHtml = !hasGeoMid && segModel.midLabel ? `<span>${esc(segModel.midLabel)}</span>` : '';
+    let geoMidRowHtml = '';
+    if (hasGeoMid) {
+      const p = Math.max(0, Math.min(100, segModel.midPct));
+      const leftGrow = p.toFixed(1);
+      const rightGrow = (100 - p).toFixed(1);
+      geoMidRowHtml =
+        `<div class="ds-ribbon-geo">` +
+        `<span class="ds-ribbon-mid-tick" style="left:${leftGrow}%" aria-hidden="true"></span>` +
+        `<span class="ds-ribbon-geo-sp" style="flex-grow:${leftGrow}" aria-hidden="true"></span>` +
+        `<span class="ds-ribbon-mid">${esc(segModel.midLabel)}</span>` +
+        `<span class="ds-ribbon-geo-sp" style="flex-grow:${rightGrow}" aria-hidden="true"></span>` +
+        `</div>`;
     }
-    const endsCls = Number.isFinite(segModel.midPct) ? 'ds-ribbon-ends ds-ribbon-ends--geo' : 'ds-ribbon-ends';
     sections.push(
       `<div>` +
       `<div class="ds-sec-lbl"><span>${esc(dirTitle)}</span><span class="ds-sec-lbl__meta">${esc(segModel.freshLabel)}</span></div>` +
-      `<div class="${endsCls}"><span>${esc(segModel.leftLabel)}</span>${midSpanHtml}<span>${esc(segModel.rightLabel)}</span></div>` +
+      `<div class="ds-ribbon-ends"><span>${esc(segModel.leftLabel)}</span>${inlineMidHtml}<span>${esc(segModel.rightLabel)}</span></div>` +
       `<div class="ds-ribbon-wrap">` +
-      `${midTickHtml}` +
       `<div class="ds-ribbon" role="img" aria-label="${esc(ribbonAria)}">${segBars}</div>` +
       `${tractionHalos}` +
       `</div>` +
+      `${geoMidRowHtml}` +
       `${tractionKeyHtml}` +
       `<div class="ds-zones">${zoneRows}</div>` +
       `</div>`,

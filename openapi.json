@@ -57,10 +57,10 @@
     "/api/v1/compare.json": {
       "get": {
         "operationId": "getCompareMatrix",
-        "summary": "Compact 1-GET multi-resort comparison matrix (<= 160 KB) with pass metadata, hoisted gateway routes, and 8-day ski-day tuple grids across all 10 resorts",
+        "summary": "Compact 1-GET multi-resort comparison matrix (<= 160 KB) with pass metadata, hoisted gateway routes, and 8-day ski-day tuple grids across all 9 resorts",
         "responses": {
           "200": {
-            "description": "Compact tuple-packed 8-day ski-day multi-gateway mountain legs (hoisted resorts[slug].routes + wb/eb tuple arrays) for all 10 resorts, solvable for any Front Range origin via /api/v1/feeders.json",
+            "description": "Compact tuple-packed 8-day ski-day multi-gateway mountain legs (hoisted resorts[slug].routes + wb/eb tuple arrays) for all 9 resorts, solvable for any Front Range origin via /api/v1/feeders.json",
             "content": {
               "application/json": {
                 "schema": {
@@ -112,8 +112,7 @@
                 "abasin",
                 "loveland",
                 "wp",
-                "eldora",
-                "steamboat"
+                "eldora"
               ]
             }
           }

@@ -15,13 +15,13 @@
     {
       "id": "resort-departure-guidance",
       "name": "Colorado Ski-Day Departure Timing + Arrive-By",
-      "description": "Compute going-up and going-home departure recommendations, 15-min interpolated arrive-by leave times (typical and conservative upper forecast travel-time range, high_s), hourly travel-time ranges, strategy options, and explicit sensor provenance across 10 Colorado resorts.",
+      "description": "Compute going-up and going-home departure recommendations, 15-min interpolated arrive-by leave times (typical and conservative upper forecast travel-time range, high_s), hourly travel-time ranges, strategy options, and explicit sensor provenance across 9 Colorado resorts.",
       "tags": ["colorado", "i70", "ski", "traffic", "arrive-by", "nws", "cdot"]
     },
     {
       "id": "multi-resort-comparison",
       "name": "Multi-Resort Pass & Drive-Time Ranking",
-      "description": "Compare and rank door-to-door ski-day drive times, delays, confidence, pass access (Epic, Ikon, Independent), and arrive-by leave times across all 10 Colorado resorts in one call.",
+      "description": "Compare and rank door-to-door ski-day drive times, delays, confidence, pass access (Epic, Ikon, Independent), and arrive-by leave times across all 9 Colorado resorts in one call.",
       "tags": ["compare", "epic", "ikon", "independent", "ranking"]
     },
     {

@@ -344,29 +344,42 @@ html, body {
 .ds-sec-lbl__meta { font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--faint); }
 
 .ds-ribbon-ends {
-  position: relative;
   display: flex;
   justify-content: space-between;
-  gap: 6px;
+  align-items: baseline;
+  gap: 8px;
   font-size: 11px;
   font-weight: 600;
   color: var(--muted);
   margin-bottom: 6px;
 }
+.ds-ribbon-ends > span:last-child { text-align: end; }
+.ds-ribbon-wrap { position: relative; width: 100%; }
+.ds-ribbon-geo {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  margin-top: 3px;
+  padding-top: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--muted);
+}
+.ds-ribbon-geo-sp {
+  flex: 0 1 0px;
+  min-inline-size: 0;
+}
 .ds-ribbon-mid {
-  position: absolute;
-  top: 0;
-  transform: translateX(-50%);
+  flex: 0 0 auto;
   white-space: nowrap;
 }
-.ds-ribbon-mid--left { transform: none; }
-.ds-ribbon-mid--right { transform: none; }
-.ds-ribbon-wrap { position: relative; width: 100%; }
 .ds-ribbon-mid-tick {
   position: absolute;
-  top: -4px;
+  top: 0;
   width: 1px;
   height: 4px;
+  margin-inline-start: -0.5px;
   background: #b7b0a2;
   pointer-events: none;
 }

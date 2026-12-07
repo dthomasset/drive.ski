@@ -348,7 +348,6 @@ test('normalizeResortSlug handles spaced names cleanly and MCP error classifier 
   assert.equal(normalizeResortSlug('Arapahoe Basin'), 'abasin');
   assert.equal(normalizeResortSlug('A Basin'), 'abasin');
   assert.equal(normalizeResortSlug('Copper Mountain'), 'copper');
-  assert.equal(normalizeResortSlug('Steamboat Springs'), 'steamboat');
   assert.equal(normalizeResortSlug('Loveland Ski Area'), 'loveland');
   assert.equal(normalizeResortSlug('Eldora Mountain'), 'eldora');
   assert.equal(normalizeResortSlug(''), null);

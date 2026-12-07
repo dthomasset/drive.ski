@@ -148,6 +148,21 @@ function formatRefHuman(seconds) {
   return `${h}h${String(m).padStart(2, '0')}m`;
 }
 
+function estimateTextBox(text, x, y, fontSize, anchor = 'middle', padX = 4, padY = 3) {
+  const w = String(text || '').length * fontSize * 0.64;
+  const left = anchor === 'start' ? x : anchor === 'end' ? x - w : x - w / 2;
+  return {
+    left: left - padX,
+    right: left + w + padX,
+    top: y - fontSize * 0.88 - padY,
+    bottom: y + fontSize * 0.25 + padY,
+  };
+}
+
+function boxesOverlap(a, b) {
+  return Boolean(a && b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top);
+}
+
 function formatQuarterHourAria(hr) {
   const whole = Math.floor(hr);
   const mins = Math.round((hr - whole) * 60);
@@ -273,15 +288,18 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
   });
 
   const ffY = toY(freeFlowS);
-  const refLineMarkup =
-    ffY >= yTop + 14 && ffY <= yBot + 4
-      ? `<g opacity="0.58">` +
-        `<line x1="${padX}" y1="${ffY.toFixed(1)}" x2="${W - padX}" y2="${ffY.toFixed(1)}" ` +
-        `stroke="#9ca3af" stroke-width="1" stroke-dasharray="2.5 3.5"/>` +
-        `<text x="${padX}" y="${Math.min(yBase - 2, ffY + 12).toFixed(1)}" text-anchor="start" fill="#6b7280" ` +
-        `font-size="9.5" font-weight="500">Free flow ${esc(formatRefHuman(freeFlowS))}</text>` +
-        `</g>`
-      : '';
+  const showRefLine = ffY >= yTop + 14 && ffY <= yBot + 4;
+  const ffLabel = `Free flow ${formatRefHuman(freeFlowS)}`;
+  const ffLblY = Math.min(yBase - 2, ffY + 12);
+  const ffBox = showRefLine ? estimateTextBox(ffLabel, padX, ffLblY, 9.5, 'start', 4, 2) : null;
+  const refLineMarkup = showRefLine
+    ? `<g opacity="0.58">` +
+      `<line x1="${padX}" y1="${ffY.toFixed(1)}" x2="${W - padX}" y2="${ffY.toFixed(1)}" ` +
+      `stroke="#9ca3af" stroke-width="1" stroke-dasharray="2.5 3.5"/>` +
+      `<text x="${padX}" y="${ffLblY.toFixed(1)}" text-anchor="start" fill="#6b7280" ` +
+      `font-size="9.5" font-weight="500">${esc(ffLabel)}</text>` +
+      `</g>`
+    : '';
 
   const lineD = buildSmoothCurvePath(pts, yTop, yBot);
   const strokeStops = pts
@@ -292,35 +310,103 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
   const selIsPastObs = Boolean(hasObserved && selPt && selPt.past && selPt.actY !== null);
   const obsPts = pts.filter((p) => p.past && p.actY !== null);
 
-  let peakMarkup = '';
-  let peakCoord = null;
-  const forecastRange = Math.max(...pts.map((p) => p.plotForecastS)) - Math.min(...pts.map((p) => p.plotForecastS));
-  if (forecastRange >= 300 || (hasObserved && maxDur - minDur >= 300)) {
-    const futurePts = pts.filter((p) => !p.past);
-    let peakPt = pts.reduce((best, p) => (p.plotForecastS > best.plotForecastS ? p : best), pts[0]);
-    let px = Math.max(44, Math.min(W - 44, peakPt.x));
-    const peakAnchorY = peakPt.s1HiY !== null ? Math.max(peakPt.y - 24, Math.min(peakPt.y, peakPt.s1HiY)) : peakPt.y;
-    let py = Math.max(hasObserved ? 35 : 15, peakAnchorY - 8);
-
-    if (hasObserved) {
-      const obsAboveNearPeak = obsPts.some((o) => Math.abs(o.x - px) < 44 && o.actY < peakPt.y + 10);
-      if (obsAboveNearPeak && futurePts.length > 0) {
-        peakPt = futurePts.reduce((best, p) => (p.plotForecastS > best.plotForecastS ? p : best), futurePts[0]);
-        px = Math.max(44, Math.min(W - 44, peakPt.x + 18));
-        const futAnchorY = peakPt.s1HiY !== null ? Math.max(peakPt.y - 24, Math.min(peakPt.y, peakPt.s1HiY)) : peakPt.y;
-        py = Math.max(35, futAnchorY - 8);
-      }
-    }
-    const peakDelayMin = Number.isFinite(peakPt.curveDelayMin) ? peakPt.curveDelayMin : (Number(peakPt.delayMin) || 0);
-    const peakFill = peakDelayMin >= 30 ? '#b91c1c' : '#b45309';
-    const peakLabel = peakPt.plotForecastS === peakPt.durationS ? peakPt.durationHuman : formatRefHuman(peakPt.plotForecastS);
-    peakCoord = { x: px, y: py };
-    peakMarkup = `<text x="${px.toFixed(1)}" y="${py.toFixed(1)}" text-anchor="middle" fill="${peakFill}" font-size="11.5" font-weight="600" paint-order="stroke" stroke="#faf9f6" stroke-width="3" stroke-linejoin="round">${esc(peakLabel)}</text>`;
-  }
-
   const firstFutureIdx = hasObserved ? pts.findIndex((p) => !p.past) : -1;
   const splitX = hasObserved ? (firstFutureIdx >= 0 ? pts[firstFutureIdx].x : W) : null;
   const showNowDivider = Boolean(hasObserved && firstFutureIdx >= 0 && (!selPt || Math.abs(selPt.x - splitX) > 24));
+  const nowBox = showNowDivider ? estimateTextBox('Now', splitX, 28, 9.5, 'middle', 4, 2) : null;
+
+  let obsLabelMarkup = '';
+  let obsBox = null;
+  if (hasObserved) {
+    const settledPts = obsPts.filter((p) => p.actualState !== 'inflight');
+    const anchorPt = settledPts.length > 0 ? settledPts[settledPts.length - 1] : obsPts[obsPts.length - 1];
+    if (anchorPt && !(selIsPastObs && selPt && selPt.hour === anchorPt.hour)) {
+      const ancIdx = obsPts.indexOf(anchorPt);
+      const prevObs = ancIdx > 0 ? obsPts[ancIdx - 1] : null;
+      const nextObs = ancIdx >= 0 && ancIdx < obsPts.length - 1 ? obsPts[ancIdx + 1] : null;
+      const slowerThanForecast = anchorPt.actY < anchorPt.y;
+      const risingIntoAnchor = Boolean(prevObs && prevObs.actY > anchorPt.actY + 6 && !nextObs);
+      const roomAboveUnderForecast = anchorPt.actY - anchorPt.y >= 24 && anchorPt.actY >= 46;
+      const placeAbove = slowerThanForecast || (risingIntoAnchor && roomAboveUnderForecast);
+
+      const nudgeLeft = slowerThanForecast && nextObs && nextObs.actY < anchorPt.actY;
+      const lblX = Math.max(54, Math.min(W - 54, nudgeLeft ? anchorPt.x - 10 : anchorPt.x));
+      const suffix = anchorPt.actualState === 'inflight' ? ' en route' : ' actual';
+      const obsText = anchorPt.actualHuman + suffix;
+      let lblY = placeAbove
+        ? Math.max(32, anchorPt.actY - (slowerThanForecast ? 13 : 11))
+        : Math.min(yBase - 2, anchorPt.actY + 15.5);
+      obsBox = estimateTextBox(obsText, lblX, lblY, 10.5, 'middle', 4, 3);
+      if (!placeAbove && boxesOverlap(obsBox, ffBox)) {
+        const aboveY = Math.max(32, Math.min(anchorPt.actY, anchorPt.y) - 11);
+        const aboveBox = estimateTextBox(obsText, lblX, aboveY, 10.5, 'middle', 4, 3);
+        if (!boxesOverlap(aboveBox, nowBox)) {
+          lblY = aboveY;
+          obsBox = aboveBox;
+        }
+      }
+      obsLabelMarkup =
+        `<text x="${lblX.toFixed(1)}" y="${lblY.toFixed(1)}" text-anchor="middle" fill="#334155" ` +
+        `font-size="10.5" font-weight="600" paint-order="stroke" stroke="#faf9f6" stroke-width="3.5" stroke-linejoin="round">${esc(obsText)}</text>`;
+    }
+  }
+
+  let peakMarkup = '';
+  const forecastRange = Math.max(...pts.map((p) => p.plotForecastS)) - Math.min(...pts.map((p) => p.plotForecastS));
+  if (forecastRange >= 300 || (hasObserved && maxDur - minDur >= 300)) {
+    const futurePts = pts.filter((p) => !p.past);
+    const minPeakY = hasObserved ? 35 : 15;
+    const makePeakCandidate = (pt, xNudge = 0, yLift = 0) => {
+      const px = Math.max(44, Math.min(W - 44, pt.x + xNudge));
+      const anchorY = pt.s1HiY !== null ? Math.max(pt.y - 24, Math.min(pt.y, pt.s1HiY)) : pt.y;
+      const py = Math.max(minPeakY, anchorY - 8 - yLift);
+      const label = pt.plotForecastS === pt.durationS ? pt.durationHuman : formatRefHuman(pt.plotForecastS);
+      return { pt, px, py, label, box: estimateTextBox(label, px, py, 11.5, 'middle', 5, 3) };
+    };
+    const peakCollides = (cand) => {
+      if (boxesOverlap(cand.box, obsBox) || boxesOverlap(cand.box, nowBox) || boxesOverlap(cand.box, ffBox)) {
+        return true;
+      }
+      if (!hasObserved) return false;
+      return obsPts.some(
+        (o) =>
+          (o.x >= cand.box.left - 6 && o.x <= cand.box.right + 6 && o.actY >= cand.box.top - 6 && o.actY <= cand.box.bottom + 6) ||
+          (Math.abs(o.x - cand.px) < 44 && o.actY < cand.pt.y + 10),
+      );
+    };
+
+    const allPeakPt = pts.reduce((best, p) => (p.plotForecastS > best.plotForecastS ? p : best), pts[0]);
+    let chosen = makePeakCandidate(allPeakPt);
+
+    if (peakCollides(chosen)) {
+      const fallbacks = [];
+      if (hasObserved && futurePts.length > 0) {
+        const futPeakPt = futurePts.reduce((best, p) => (p.plotForecastS > best.plotForecastS ? p : best), futurePts[0]);
+        fallbacks.push(
+          makePeakCandidate(futPeakPt, 18, 0),
+          makePeakCandidate(futPeakPt, 0, 0),
+          makePeakCandidate(futPeakPt, -18, 0),
+          makePeakCandidate(futPeakPt, 0, 14),
+        );
+      }
+      if (obsBox) {
+        const halfW = (chosen.box.right - chosen.box.left) / 2;
+        const shiftRightX = Math.max(44, Math.min(W - 44, obsBox.right + halfW + 4));
+        fallbacks.push(
+          makePeakCandidate(allPeakPt, shiftRightX - allPeakPt.x, 0),
+          makePeakCandidate(allPeakPt, 0, Math.max(14, chosen.py - (obsBox.top - 5))),
+        );
+      }
+      fallbacks.push(makePeakCandidate(allPeakPt, 0, 14));
+      chosen = fallbacks.find((c) => !peakCollides(c)) || null;
+    }
+
+    if (chosen) {
+      const peakDelayMin = Number.isFinite(chosen.pt.curveDelayMin) ? chosen.pt.curveDelayMin : (Number(chosen.pt.delayMin) || 0);
+      const peakFill = peakDelayMin >= 30 ? '#b91c1c' : '#b45309';
+      peakMarkup = `<text x="${chosen.px.toFixed(1)}" y="${chosen.py.toFixed(1)}" text-anchor="middle" fill="${peakFill}" font-size="11.5" font-weight="600" paint-order="stroke" stroke="#faf9f6" stroke-width="3" stroke-linejoin="round">${esc(chosen.label)}</text>`;
+    }
+  }
   const golden = buildGoldenWindowsMarkup({
     goldenWindows: vm?.goldenWindows,
     pts,
@@ -379,27 +465,7 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
     }
 
     // 3. Quiet inline value label on latest settled (or latest observed) point, placed on open side of curve
-    const settledPts = obsPts.filter((p) => p.actualState !== 'inflight');
-    const anchorPt = settledPts.length > 0 ? settledPts[settledPts.length - 1] : obsPts[obsPts.length - 1];
-    if (anchorPt && !(selIsPastObs && selPt && selPt.hour === anchorPt.hour)) {
-      const ancIdx = obsPts.indexOf(anchorPt);
-      const prevObs = ancIdx > 0 ? obsPts[ancIdx - 1] : null;
-      const nextObs = ancIdx >= 0 && ancIdx < obsPts.length - 1 ? obsPts[ancIdx + 1] : null;
-      const slowerThanForecast = anchorPt.actY < anchorPt.y;
-      const risingIntoAnchor = Boolean(prevObs && prevObs.actY > anchorPt.actY + 6 && !nextObs);
-      const roomAboveUnderForecast = anchorPt.actY - anchorPt.y >= 24 && anchorPt.actY >= 46;
-      const placeAbove = slowerThanForecast || (risingIntoAnchor && roomAboveUnderForecast);
-
-      const lblY = placeAbove
-        ? Math.max(32, anchorPt.actY - (slowerThanForecast ? 13 : 11))
-        : Math.min(yBase - 2, anchorPt.actY + 15.5);
-      const nudgeLeft = slowerThanForecast && nextObs && nextObs.actY < anchorPt.actY;
-      const lblX = Math.max(54, Math.min(W - 54, nudgeLeft ? anchorPt.x - 10 : anchorPt.x));
-      const suffix = anchorPt.actualState === 'inflight' ? ' en route' : ' actual';
-      layers +=
-        `<text x="${lblX.toFixed(1)}" y="${lblY.toFixed(1)}" text-anchor="middle" fill="#334155" ` +
-        `font-size="10.5" font-weight="600" paint-order="stroke" stroke="#faf9f6" stroke-width="3.5" stroke-linejoin="round">${esc(anchorPt.actualHuman + suffix)}</text>`;
-    }
+    layers += obsLabelMarkup;
 
     // 4. Vivid colored forecast + asymmetric Tufte uncertainty bloom from Now forward
     if (firstFutureIdx >= 0) {

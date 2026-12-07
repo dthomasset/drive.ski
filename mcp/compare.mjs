@@ -140,7 +140,7 @@ export async function executeCompareResorts(
     for (const item of safeArgs.resorts) {
       const slug = resolveMcpResortSlug(item);
       if (!slug) {
-        throw new Error('Unknown resort. Valid slugs: breck, keystone, copper, vail, bc, abasin, loveland, wp, eldora, steamboat.');
+        throw new Error('Unknown resort. Valid slugs: breck, keystone, copper, vail, bc, abasin, loveland, wp, eldora.');
       }
       if (!seen.has(slug)) {
         seen.add(slug);

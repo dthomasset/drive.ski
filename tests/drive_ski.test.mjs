@@ -1014,7 +1014,7 @@ test('3-state reliability meter, honest coverage, and stale-feed guard avoid fak
   assert.equal(inflightObs.text, 'Measured 82% · en route');
   assert.equal(inflightObs.barClass, '');
 
-  // Past unmeasured corridor (Eldora/WP/Steamboat): bar.value = 0, muted gray class, honest text
+  // Past unmeasured corridor (Eldora/WP): bar.value = 0, muted gray class, honest text
   const unmeasuredPast = buildReliabilityMeter(
     { pastWindow: true, hasObservedActuals: false, hourly: [{ past: true, actualS: null, actualClosed: false }] },
     null,
@@ -1435,6 +1435,95 @@ test('plain-English Why sheet renders road conditions, Attributed minutes, and p
   assert.match(liveBody.innerHTML, /AWD \/ winter tires · MP 214-244/);
   assert.match(liveBody.innerHTML, /ds-ribbon-key__warn">Icy</);
   assert.doesNotMatch(liveBody.innerHTML, /ds-pills|AWD\/4WD or winter tires required/);
+  // Geographic mid-label renders on its own dedicated .ds-ribbon-geo row below .ds-ribbon-wrap,
+  // never overlaid inside .ds-ribbon-ends where it can collide with endpoint labels.
+  assert.match(
+    liveBody.innerHTML,
+    /<div class="ds-ribbon-ends"><span>C-470 \(MP 259\)<\/span><span>Silverthorne \(MP 205\)<\/span><\/div>/,
+  );
+  assert.match(
+    liveBody.innerHTML,
+    /<div class="ds-ribbon-geo"><span class="ds-ribbon-mid-tick" style="left:35\.2%"[^>]*><\/span><span class="ds-ribbon-geo-sp" style="flex-grow:35\.2"[^>]*><\/span><span class="ds-ribbon-mid">Idaho Springs<\/span><span class="ds-ribbon-geo-sp" style="flex-grow:64\.8"[^>]*><\/span><\/div>/,
+  );
+
+  // Regression: Vail via US-6 Clear Creek has midPct=15.0% WB (85.0% EB); US-6 Jct (MP 244) must
+  // sit on its own .ds-ribbon-geo row so it can never collide with Golden (US-6) at any viewport width.
+  const vailLiveWb = {
+    status: 'SLOW',
+    has_closure: false,
+    coverage_pct: 98,
+    freshness_s: 120,
+    blocked_stretches: [],
+    worst_stretches: [
+      { status: 'FLOWING', mp_from: 176, mp_to: 212, mean_speed_mph: 58, min_speed_mph: 50, provenance: 'MEASURED' },
+      { status: 'SLOW', mp_from: 212, mp_to: 215, mean_speed_mph: 31, min_speed_mph: 29, provenance: 'MEASURED' },
+      { status: 'FLOWING', mp_from: 215, mp_to: 241, mean_speed_mph: 57, min_speed_mph: 52, provenance: 'MEASURED' },
+      { status: 'SLOW', mp_from: 241, mp_to: 244, mean_speed_mph: 35, min_speed_mph: 35, provenance: 'MEASURED' },
+    ],
+    incidents: [{ type: 'Traction Law Code 15', is_closure: false, mp: 241, end_mp: null }],
+    road_condition: 'icy',
+  };
+  const vailRoutes = {
+    g_us6_golden: {
+      corridor_id: 'US-6',
+      label: 'US-6 Clear Creek',
+      status: 'FLOWING',
+      has_closure: false,
+      measured: true,
+      mean_mph: 50,
+      min_mph: 48,
+      freshness_s: 180,
+      stations: [
+        { label: 'Tunnel 1', mp: 266, mph: 50, ff_mph: 45, status: 'FLOWING' },
+        { label: 'Tunnel 5', mp: 261, mph: 48, ff_mph: 45, status: 'FLOWING' },
+      ],
+      incidents: [],
+    },
+  };
+  for (const [dir, expectedLeft, expectedRight, expectedPct, expectedRem] of [
+    ['wb', 'Golden (US-6)', 'Vail (MP 176)', '15.0', '85.0'],
+    ['eb', 'Vail (MP 176)', 'Golden (US-6)', '85.0', '15.0'],
+  ]) {
+    const vailBody = { innerHTML: '', querySelector: () => null };
+    renderWhySheetContent({
+      titleEl: mockTitle,
+      subEl: mockSub,
+      bodyEl: vailBody,
+      vm: {
+        dir,
+        origin: { displayLabel: 'Monument', geohash: '9wvqms' },
+        resort: { slug: 'vail', short: 'Vail', corridorId: 'I-70', caveat: '' },
+        date: { key: 'today', date: '2026-12-07', shortLabel: 'Today', dayKind: 'weekday' },
+        activeAlerts: [],
+        liveCorridor: vailLiveWb,
+        liveRoutes: vailRoutes,
+        bestHour: 5,
+        strategyOptions: [],
+        hourly: [],
+      },
+      activePt: { ...satHourly[0], gateway: 'g_us6_golden', route: 'US-6 Clear Creek', routeShort: 'US-6' },
+    });
+    assert.ok(
+      vailBody.innerHTML.includes(`<div class="ds-ribbon-ends"><span>${expectedLeft}</span><span>${expectedRight}</span></div>`),
+      `Vail ${dir} endpoint header must contain only endpoints with zero mid-label collision`,
+    );
+    assert.ok(
+      vailBody.innerHTML.includes(
+        `<div class="ds-ribbon-geo"><span class="ds-ribbon-mid-tick" style="left:${expectedPct}%" aria-hidden="true"></span>` +
+          `<span class="ds-ribbon-geo-sp" style="flex-grow:${expectedPct}" aria-hidden="true"></span>` +
+          `<span class="ds-ribbon-mid">US-6 Jct (MP 244)</span>` +
+          `<span class="ds-ribbon-geo-sp" style="flex-grow:${expectedRem}" aria-hidden="true"></span></div>`,
+      ),
+      `Vail ${dir} must place US-6 Jct (MP 244) on dedicated .ds-ribbon-geo track at ${expectedPct}%`,
+    );
+    assert.ok(
+      vailBody.innerHTML.indexOf('ds-ribbon-wrap') < vailBody.innerHTML.indexOf('ds-ribbon-geo'),
+      `Vail ${dir} .ds-ribbon-geo must follow .ds-ribbon-wrap`,
+    );
+  }
+  const appCss = fs.readFileSync(path.join(ROOT, 'styles', 'app.css'), 'utf8');
+  const midCssBlock = appCss.match(/\.ds-ribbon-mid\s*\{[^}]*\}/)?.[0] || '';
+  assert.doesNotMatch(midCssBlock, /position:\s*absolute/, '.ds-ribbon-mid must stay in flex flow, never position:absolute');
 
   // Point-only traction incident renders compact marker without fabricating a corridor-wide span
   const pointSeg = buildCorridorSegments(
@@ -1660,13 +1749,13 @@ test('golden windows balance slope time vs road delay across unimodal, bimodal, 
   assert.equal(wpEbWins.length, 1);
   assert.ok(wpEbWins[0].startHr >= 18.0);
 
-  // 5. Close resort (Eldora 45m) vs far resort (Steamboat 3h30m)
+  // 5. Close resort (Eldora 45m) vs far destination drive (3h30m)
   const eldoraWb = [5, 6, 7, 8, 9, 10, 11].map((h) => mkHr(h, 45, 0));
   const eldoraWins = computeGoldenWindows(eldoraWb, { dir: 'wb', liftOpen: '08:30', liftClose: '16:00', hasEveningTown: false });
   assert.equal(eldoraWins.length, 1);
   assert.ok(eldoraWins[0].startHr >= 6.25 && eldoraWins[0].endHr <= 7.75);
 
-  const steamboatWb = [
+  const farDriveWb = [
     mkHr(5, 211, 19),
     mkHr(6, 216, 24),
     mkHr(7, 217, 25),
@@ -1675,9 +1764,9 @@ test('golden windows balance slope time vs road delay across unimodal, bimodal, 
     mkHr(10, 211, 18),
     mkHr(11, 202, 10),
   ];
-  const steamboatWins = computeGoldenWindows(steamboatWb, { dir: 'wb', liftOpen: '08:30', liftClose: '16:00', hasEveningTown: true });
-  assert.equal(steamboatWins.length, 1, '3h30m drive must not emit bogus late window with < 2.75h on snow');
-  assert.ok(steamboatWins[0].endHr <= 6.0);
+  const farDriveWins = computeGoldenWindows(farDriveWb, { dir: 'wb', liftOpen: '08:30', liftClose: '16:00', hasEveningTown: true });
+  assert.equal(farDriveWins.length, 1, '3h30m drive must not emit bogus late window with < 2.75h on snow');
+  assert.ok(farDriveWins[0].endHr <= 6.0);
 
   // 6. All-morning severe storm (>= 33m everywhere) -> 0 golden windows (honesty invariant)
   const allStorm = [5, 6, 7, 8, 9, 10, 11].map((h) => mkHr(h, 145, 48));

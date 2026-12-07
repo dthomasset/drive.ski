@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#faf9f6" />
   <meta name="robots" content="noindex" />
-  <meta name="description" content="One clear departure time for 10 Colorado ski resorts and going home. Live CDOT radar speeds, OpenTMS closures, and NOAA/NWS forecasts with anonymous neighborhood links." />
+  <meta name="description" content="One clear departure time for 9 Colorado ski resorts and going home. Live CDOT radar speeds, OpenTMS closures, and NOAA/NWS forecasts with anonymous neighborhood links." />
   <title>drive.ski | Colorado Ski Traffic &amp; Departure Timing</title>
   <link rel="canonical" href="https://drive.ski/" />
   <meta property="og:type" content="website" />
@@ -13,7 +13,7 @@
   <meta property="og:locale" content="en_US" />
   <meta property="og:url" content="https://drive.ski/" />
   <meta property="og:title" content="drive.ski | One clear departure time for Colorado ski traffic" />
-  <meta property="og:description" content="One clear departure time for 10 Colorado ski resorts and going home. Live CDOT radar speeds, OpenTMS closures, and NOAA/NWS forecasts with anonymous neighborhood links." />
+  <meta property="og:description" content="One clear departure time for 9 Colorado ski resorts and going home. Live CDOT radar speeds, OpenTMS closures, and NOAA/NWS forecasts with anonymous neighborhood links." />
   <meta property="og:image" content="https://drive.ski/icons/og-card.png" />
   <meta property="og:image:type" content="image/png" />
   <meta property="og:image:width" content="1200" />
@@ -21,7 +21,7 @@
   <meta property="og:image:alt" content="drive.ski corridor departure wave card showing an early morning clear window before the peak rush, powered by CDOT Wavetronix radar and NOAA/NWS forecasts." />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="drive.ski | One clear departure time for Colorado ski traffic" />
-  <meta name="twitter:description" content="One clear departure time for 10 Colorado ski resorts and going home. Live CDOT radar speeds, OpenTMS closures, and NOAA/NWS forecasts." />
+  <meta name="twitter:description" content="One clear departure time for 9 Colorado ski resorts and going home. Live CDOT radar speeds, OpenTMS closures, and NOAA/NWS forecasts." />
   <meta name="twitter:image" content="https://drive.ski/icons/og-card.png" />
   <meta name="twitter:image:alt" content="drive.ski corridor departure wave card showing an early morning clear window before the peak rush, powered by CDOT Wavetronix radar and NOAA/NWS forecasts." />
   <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
@@ -32,7 +32,7 @@
     "@type": "WebSite",
     "name": "drive.ski",
     "url": "https://drive.ski/",
-    "description": "One clear departure time for 10 Colorado ski resorts and going home, backed by CDOT Wavetronix radar speeds, OpenTMS closures, and NOAA/NWS forecasts.",
+    "description": "One clear departure time for 9 Colorado ski resorts and going home, backed by CDOT Wavetronix radar speeds, OpenTMS closures, and NOAA/NWS forecasts.",
     "inLanguage": "en-US"
   }
   </script>
@@ -59,7 +59,7 @@
     (function () {
       var clean = window.location.pathname.replace(/^\/+|\/+$/g, '');
       var parts = clean.toLowerCase().split('/');
-      var resorts = /^(breck|breckenridge|breckenridge-ski-resort|keystone|keystone-resort|copper|copper-mountain|vail|vail-mountain|vail-resort|bc|beaver-creek|beavercreek|abasin|arapahoe-basin|a-basin|a-basin-ski-area|loveland|loveland-ski-area|wp|winter-park|winter-park-resort|winterpark|eldora|eldora-mountain|eldora-mountain-resort|steamboat|steamboat-springs|steamboat-resort)$/;
+      var resorts = /^(breck|breckenridge|breckenridge-ski-resort|keystone|keystone-resort|copper|copper-mountain|vail|vail-mountain|vail-resort|bc|beaver-creek|beavercreek|abasin|arapahoe-basin|a-basin|a-basin-ski-area|loveland|loveland-ski-area|wp|winter-park|winter-park-resort|winterpark|eldora|eldora-mountain|eldora-mountain-resort)$/;
       if (parts.length >= 1 && parts.length <= 4 && resorts.test(parts[0])) {
         var extra = window.location.search ? '&' + window.location.search.replace(/^\?/, '') : '';
         window.location.replace('/?' + clean + extra + window.location.hash);

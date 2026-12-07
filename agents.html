@@ -23,9 +23,9 @@
   <meta name="twitter:description" content="Zero-auth, CDN-cached Colorado ski corridor telemetry, hosted MCP server, OpenAPI 3.1, llms.txt, and A2A Agent Card for AI agents and developers." />
   <meta name="twitter:image" content="https://drive.ski/icons/og-card.png" />
   <meta name="twitter:image:alt" content="drive.ski corridor departure wave card showing an early morning clear window before the peak rush, powered by CDOT Wavetronix radar and NOAA/NWS forecasts." />
-  <link rel="icon" type="image/svg+xml" href="icons/icon.svg?v=25" />
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=25" />
-  <link rel="stylesheet" href="styles/app.css?v=25" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg?v=26" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=26" />
+  <link rel="stylesheet" href="styles/app.css?v=26" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -178,7 +178,7 @@
           <li><a href="llms.txt" class="ds-link">/llms.txt</a>: Plain-text agent handbook with workflow, schema guide, and honesty guardrails.</li>
           <li><a href="openapi.json" class="ds-link">/openapi.json</a>: OpenAPI 3.1.0 specification ready for tool-use import (ChatGPT Actions, LangChain, Gemini).</li>
           <li><a href=".well-known/agent-card.json" class="ds-link">/.well-known/agent-card.json</a>: A2A (Agent-to-Agent) discovery card listing capabilities and endpoints.</li>
-          <li><a href="api/v1/index.json" class="ds-link">/api/v1/index.json</a>: 1-GET master catalog with live status across all 7 corridors, 10 resort quality flags, and 6 hubs.</li>
+          <li><a href="api/v1/index.json" class="ds-link">/api/v1/index.json</a>: 1-GET master catalog with live status across all 7 corridors, 9 resort quality flags, and 6 hubs.</li>
         </ul>
       </section>
 
@@ -207,8 +207,8 @@
         <h2>Core JSON feeds (updated every 15 minutes)</h2>
         <ul class="ds-doc-list">
           <li><strong>Live corridor snapshot:</strong> <a href="api/v1/live.json" class="ds-link">/api/v1/live.json</a> (&lt;= 14 KB). Compact live speeds, C.R.S. 42-4-106 traction/chain summaries, MEXL status, and active NWS alerts across all 7 corridors.</li>
-          <li><strong>Multi-resort comparison matrix:</strong> <a href="api/v1/compare.json" class="ds-link">/api/v1/compare.json</a> (&lt;= 160 KB). All 10 resorts x 8 days with pass affiliations, hoisted gateway routes, and ski-day tuple grids solvable for any Front Range origin.</li>
-          <li><strong>Per-resort 1-GET report:</strong> <a href="api/v1/resorts/breck.json" class="ds-link">/api/v1/resorts/{slug}.json</a> (<span class="ds-code">breck</span>, <span class="ds-code">keystone</span>, <span class="ds-code">copper</span>, <span class="ds-code">vail</span>, <span class="ds-code">bc</span>, <span class="ds-code">abasin</span>, <span class="ds-code">loveland</span>, <span class="ds-code">wp</span>, <span class="ds-code">eldora</span>, <span class="ds-code">steamboat</span>). Includes passes, live CDOT speeds, county-filtered NWS winter alerts, 6-hub summaries, strategy options, and per-gateway 8-day mountain legs (<span class="ds-code">route_days</span>).</li>
+          <li><strong>Multi-resort comparison matrix:</strong> <a href="api/v1/compare.json" class="ds-link">/api/v1/compare.json</a> (&lt;= 160 KB). All 9 resorts x 8 days with pass affiliations, hoisted gateway routes, and ski-day tuple grids solvable for any Front Range origin.</li>
+          <li><strong>Per-resort 1-GET report:</strong> <a href="api/v1/resorts/breck.json" class="ds-link">/api/v1/resorts/{slug}.json</a> (<span class="ds-code">breck</span>, <span class="ds-code">keystone</span>, <span class="ds-code">copper</span>, <span class="ds-code">vail</span>, <span class="ds-code">bc</span>, <span class="ds-code">abasin</span>, <span class="ds-code">loveland</span>, <span class="ds-code">wp</span>, <span class="ds-code">eldora</span>). Includes passes, live CDOT speeds, county-filtered NWS winter alerts, 6-hub summaries, strategy options, and per-gateway 8-day mountain legs (<span class="ds-code">route_days</span>).</li>
           <li><strong>Front Range feeder table:</strong> <a href="api/v1/feeders.json" class="ds-link">/api/v1/feeders.json</a> (41 KB). Offline OSRM road times from 960 Front Range nodes to all 6 canyon mouths for custom location solving.</li>
           <li><strong>Colorado places &amp; ZIP lookup:</strong> <a href="api/v1/places.json" class="ds-link">/api/v1/places.json</a> (21 KB). Public-domain US Census Colorado cities, towns, areas, and ZIP codes mapped to 6-character geohashes.</li>
           <li><strong>Full corridor snapshot:</strong> <a href="api/v1/corridor.json" class="ds-link">/api/v1/corridor.json</a>. All 7 corridors and 8-day hourly corridor curves in one file.</li>
@@ -244,7 +244,7 @@
     </main>
   </div>
   <script type="module">
-    import { analytics } from './js/analytics.js?v=25';
+    import { analytics } from './js/analytics.js?v=26';
 
     analytics.track('page_viewed', { page_kind: 'agents' });
   </script>

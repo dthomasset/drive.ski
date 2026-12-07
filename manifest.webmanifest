@@ -2,7 +2,7 @@
   "id": "/",
   "name": "drive.ski",
   "short_name": "drive.ski",
-  "description": "One clear departure time for 10 Colorado ski resorts and going home. CDOT radar and NOAA/NWS timing with anonymous geohash short links.",
+  "description": "One clear departure time for 9 Colorado ski resorts and going home. CDOT radar and NOAA/NWS timing with anonymous geohash short links.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

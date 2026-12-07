@@ -243,7 +243,7 @@ async function executeAccuracyReceipts(safeArgs, { baseUrl, fetchImpl, timeoutMs
 async function executeSkiDeparture(safeArgs, { baseUrl, fetchImpl, timeoutMs, nowMs }) {
   const slug = resolveMcpResortSlug(safeArgs.resort);
   if (!slug) {
-    throw new Error('Unknown resort. Valid slugs: breck, keystone, copper, vail, bc, abasin, loveland, wp, eldora, steamboat.');
+    throw new Error('Unknown resort. Valid slugs: breck, keystone, copper, vail, bc, abasin, loveland, wp, eldora.');
   }
   const dirResolved = resolveMcpDirection(safeArgs.direction);
   const arriveByHour = resolveMcpArriveBy(safeArgs.arrive_by);

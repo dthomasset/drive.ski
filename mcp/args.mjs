@@ -48,8 +48,6 @@ const MCP_RESORT_ALIASES = {
   'mary-jane': 'wp',
   'eldora-ski-resort': 'eldora',
   'eldora-ski-area': 'eldora',
-  'steamboat-ski-resort': 'steamboat',
-  'steamboat-ski-area': 'steamboat',
 };
 
 const MCP_DIRECTION_ALIASES = {

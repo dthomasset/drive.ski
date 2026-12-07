@@ -8,9 +8,9 @@
    - Endpoint: `https://drive.ski/mcp` (local stdio: `mcp/server.mjs`)
    - Tools (all emit 100% `snake_case` `structuredContent` matching JSON Schema `outputSchema`, normalized in v2.1.0):
      - `get_ski_departure(resort, origin, direction, date, arrive_by, confidence_level)`: single-resort departure timing, 15-min interpolated `arrive_by_recommendation` (`typical` or `conservative` using upper forecast travel-time range `high_s`), hourly travel-time range (`low_s` to `high_s`), multi-gateway route, live CDOT corridor controls (`traction_law_summary`), and `short_url`.
-     - `compare_resorts(origin, direction, date, pass, resorts, arrive_by, confidence_level, sort_by)`: rank up to all 10 Colorado resorts door-to-door in one call, filtered by `pass` (`epic`, `ikon`, `independent`) or resort list.
+     - `compare_resorts(origin, direction, date, pass, resorts, arrive_by, confidence_level, sort_by)`: rank up to all 9 Colorado resorts door-to-door in one call, filtered by `pass` (`epic`, `ikon`, `independent`) or resort list.
      - `get_corridor_status(corridor)`: live directional CDOT radar speeds, C.R.S. 42-4-106 traction/chain summaries, MEXL status, closures, and NWS alerts (strict 7-corridor enum filter).
-     - `list_resorts()`: all 10 resorts with season pass affiliations (`passes`, `pass_season`), lift hours, `data_quality`, and live corridor summary.
+     - `list_resorts()`: all 9 resorts with season pass affiliations (`passes`, `pass_season`), lift hours, `data_quality`, and live corridor summary.
      - `get_accuracy_receipts(detail, limit)`: self-graded CDOT radar accuracy receipts (`detail: "summary"` default `<= 5 KB` omits `hourly_postmortems`; `detail: "full"` includes postmortems).
 2. **Compact 1-GET REST Feeds (for non-MCP agents, `schema_version: "2.1"`):**
    - Live corridors, operational controls, and NWS alerts (`<= 14 KB`): `https://drive.ski/api/v1/live.json`
@@ -26,7 +26,6 @@
    - Loveland: `https://drive.ski/api/v1/resorts/loveland.json`
    - Winter Park: `https://drive.ski/api/v1/resorts/wp.json`
    - Eldora: `https://drive.ski/api/v1/resorts/eldora.json`
-   - Steamboat: `https://drive.ski/api/v1/resorts/steamboat.json`
 4. **Legacy Combined Corridor Feed, Feeder Mesh, Places & Receipts:**
    - Full corridor snapshot + 8-day matrix: `https://drive.ski/api/v1/corridor.json`
    - 960-node OSRM feeder matrix (6 canyon mouths): `https://drive.ski/api/v1/feeders.json`

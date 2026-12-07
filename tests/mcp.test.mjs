@@ -126,7 +126,6 @@ function buildCompareFixture() {
     { slug: 'abasin', name: 'Arapahoe Basin', short: 'A-Basin', cid: 'US-6', passes: ['ikon'], town: false, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 4200, d: 10, cf: 82, st: 'SLOW' },
     { slug: 'wp', name: 'Winter Park', short: 'Winter Park', cid: 'US-40', passes: ['ikon'], town: true, open: '09:00', close: '16:00', q: 'high', cav: '', baseS: 4300, d: 8, cf: 80, st: 'FLOWING' },
     { slug: 'eldora', name: 'Eldora', short: 'Eldora', cid: 'CO-119', passes: ['ikon'], town: false, open: '09:00', close: '16:00', q: 'medium', cav: 'Secondary canyon estimated from cam CV and transit probes.', baseS: 2700, d: 4, cf: 68, st: 'FLOWING' },
-    { slug: 'steamboat', name: 'Steamboat', short: 'Steamboat', cid: 'US-40', passes: ['ikon'], town: true, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 9600, d: 6, cf: 78, st: 'FLOWING' },
     { slug: 'loveland', name: 'Loveland', short: 'Loveland', cid: 'I-70', passes: ['independent'], town: false, open: '09:00', close: '16:00', q: 'high', cav: '', baseS: 3400, d: 6, cf: 88, st: 'FLOWING' },
   ];
   const resorts = {};
@@ -527,9 +526,9 @@ test('stdio MCP server handles 2025-06-18 negotiation, tools/list, and all 5 too
     assert.ok(byteLen(receipts) <= 5120, `get_accuracy_receipts summary exceeded 5 KB: ${byteLen(receipts)} B`);
 
     const cmp = assertToolResultContract('compare_resorts', byId[8]);
-    assert.equal(cmp.resort_count, 10);
+    assert.equal(cmp.resort_count, 9);
     assert.equal(cmp.resorts[0].rank, 1);
-    assert.ok(byteLen(cmp) <= 7168, `compare_resorts (10 resorts) exceeded 7 KB: ${byteLen(cmp)} B`);
+    assert.ok(byteLen(cmp) <= 7168, `compare_resorts (9 resorts) exceeded 7 KB: ${byteLen(cmp)} B`);
   } finally {
     server.close();
   }
@@ -747,7 +746,7 @@ test('get_ski_departure supports arrive_by (typical vs conservative upper range)
   }
 });
 
-test('compare_resorts supports pass filter, sorting, arrive_by, lazy places fetch, and <= 7 KB cap across all 10 resorts', async () => {
+test('compare_resorts supports pass filter, sorting, arrive_by, lazy places fetch, and <= 7 KB cap across all 9 resorts', async () => {
   const { server, baseUrl, requestsSeen } = await makeFixtureServer();
   try {
     // 1. Default origin ("Denver") makes strictly 2 fetches (compare.json + feeders.json) and ZERO places.json fetch
@@ -764,12 +763,12 @@ test('compare_resorts supports pass filter, sorting, arrive_by, lazy places fetc
     const all = assertToolResultContract('compare_resorts', allReply);
     assert.equal(requestsSeen.includes('/api/v1/places.json'), false, 'compare_resorts must skip places.json for canonical hubs');
     assert.deepEqual(requestsSeen.slice().sort(), ['/api/v1/compare.json', '/api/v1/feeders.json']);
-    assert.equal(all.resort_count, 10);
+    assert.equal(all.resort_count, 9);
     assert.equal(all.date, '2026-12-06'); // day 0 all past -> auto-advanced to day 1
     assert.equal(all.resorts[0].slug, 'eldora'); // fastest duration
-    assert.ok(byteLen(all) <= 7168, `compare_resorts (10 resorts) exceeded 7 KB: ${byteLen(all)} B`);
+    assert.ok(byteLen(all) <= 7168, `compare_resorts (9 resorts) exceeded 7 KB: ${byteLen(all)} B`);
 
-    // 2. Pass filter (epic = 4, ikon = 5, independent = 1)
+    // 2. Pass filter (epic = 4, ikon = 4, independent = 1)
     const epicReply = await handleMcpRequest(
       {
         jsonrpc: '2.0',
@@ -784,6 +783,20 @@ test('compare_resorts supports pass filter, sorting, arrive_by, lazy places fetc
     assert.equal(epic.pass_filter, 'epic');
     assert.ok(epic.resorts.every((r) => r.passes.includes('epic')));
     assert.equal(epic.resorts[0].slug, 'keystone'); // lowest delay among Epic resorts
+
+    const ikonReply = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 20,
+        method: 'tools/call',
+        params: { name: 'compare_resorts', arguments: { pass: 'ikon' } },
+      },
+      { baseUrl },
+    );
+    const ikon = assertToolResultContract('compare_resorts', ikonReply);
+    assert.equal(ikon.resort_count, 4);
+    assert.equal(ikon.pass_filter, 'ikon');
+    assert.ok(ikon.resorts.every((r) => r.passes.includes('ikon')));
 
     // 3. Resort subset with alias ("Mary Jane" -> "wp") + sort_by confidence + arrive_by + ZIP origin (triggers places.json)
     requestsSeen.length = 0;
@@ -940,9 +953,18 @@ test('MCP protocol handler returns clean JSON-RPC 2.0 errors, strict parameter v
     assert.equal(await handleMcpRequest({ jsonrpc: '2.0', method: 'cancelled' }), null);
 
     // 6. Strict input validation errors -> isError: true and NO structuredContent
+    const unknownResortRe = /^Unknown resort\. Valid slugs: breck, keystone, copper, vail, bc, abasin, loveland, wp, eldora\.$/;
     assertToolErrorContract(
       await handleMcpRequest({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'get_ski_departure', arguments: {} } }, { baseUrl }),
-      /^Unknown resort\./,
+      unknownResortRe,
+    );
+    assertToolErrorContract(
+      await handleMcpRequest({ jsonrpc: '2.0', id: 101, method: 'tools/call', params: { name: 'get_ski_departure', arguments: { resort: 'steamboat' } } }, { baseUrl }),
+      unknownResortRe,
+    );
+    assertToolErrorContract(
+      await handleMcpRequest({ jsonrpc: '2.0', id: 102, method: 'tools/call', params: { name: 'compare_resorts', arguments: { resorts: ['steamboat'] } } }, { baseUrl }),
+      unknownResortRe,
     );
     assertToolErrorContract(
       await handleMcpRequest({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'get_corridor_status', arguments: { corridor: 'I-99' } } }, { baseUrl }),
