@@ -2381,12 +2381,7 @@ test('brand guide compliance: V1 switchback mark, canonical palette, PNG dimensi
     return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20), colorType: buf[25] };
   };
 
-  // 1. Canonical Brand Guide, repo GEMINI.md, and situational agent rule exist cleanly without em-dashes
-  for (const rel of ['BRAND_GUIDE.md', 'GEMINI.md', '.agents/rules/brand-and-ui.md']) {
-    const doc = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-    assert.ok(doc.length > 200, `${rel} too short`);
-    assert.equal(doc.includes('\u2014'), false, `${rel} must not contain em-dashes`);
-  }
+  // 1. Public brand compliance keeps CSS palette, V1 Switchback SVG, OG card, and PNG icons locked (internal workflow docs live in private SkiLLM)
 
   // 2. CSS declares all canonical brand palette tokens
   const css = fs.readFileSync(path.join(ROOT, 'styles', 'app.css'), 'utf8');
