@@ -159,9 +159,9 @@
       <section class="ds-about-sec">
         <h2>How anonymous short links work</h2>
         <ol class="ds-about-list">
-          <li><strong>Pick your area:</strong> Tap a city button, use phone GPS, paste coordinates, or type an address in the starting zone sheet.</li>
+          <li><strong>Pick your area:</strong> Tap a city button, enter a Colorado ZIP code or city, paste coordinates, or use phone GPS in the starting zone sheet.</li>
           <li><strong>Fuzzy neighborhood code:</strong> Your browser rounds those coordinates into a 6-character Base32 geohash such as <span class="ds-about-code">9xj62t</span>, a roughly 0.75 x 0.4 mile (~1.2 x 0.6 km) neighborhood box covering hundreds of homes rather than a street address.</li>
-          <li><strong>Address discarded:</strong> Any typed address is discarded in memory. Only the 6-character zone enters your short link (<span class="ds-about-code">drive.ski/?breck/wb/9xj62t</span>) and local browser storage.</li>
+          <li><strong>Nothing private stored:</strong> Only the 6-character zone enters your short link (<span class="ds-about-code">drive.ski/?breck/wb/9xj62t</span>) and local browser storage.</li>
         </ol>
         <p class="ds-about-callout">
           Because a 6-character zone only identifies a neighborhood box under a mile across, you can share your custom drive.ski link in a group chat without exposing your house address.
@@ -169,12 +169,11 @@
       </section>
 
       <section class="ds-about-sec">
-        <h2>What talks to the network (honest disclosure)</h2>
+        <h2>Full Disclosure</h2>
         <ul class="ds-about-list">
           <li><strong>drive.ski static feeds:</strong> Every visitor downloads the exact same public corridor JSON feeds from GitHub Pages. drive.ski has no login and never receives your street address or GPS coordinates.</li>
           <li><strong>First-party anonymous product analytics (zero cookies, zero third-party vendors, opt-out below):</strong> To measure which corridors, resorts, and departure windows skiers actually check so we can improve forecast accuracy, drive.ski sends lightweight, zero-cookie usage beacons strictly to our own first-party endpoint (<span class="ds-about-code">drive.ski/_p</span>) on Cloudflare (no third-party analytics vendors or SDKs, no session recording, no autocapture). Each beacon may include an anonymous random browser ID in <span class="ds-about-code">localStorage</span>, a coarse 4-character metro box (~24 x 12 miles, never your 6-character link zone), your selected resort, direction, target date/hour, referrer domain and UTM campaign tags (on session start), coarse device/OS/browser family, screen size bucket, installed-app flag, sanitized non-address search misses (for example an unlisted town or resort name, never street addresses or numbers), client error file/line diagnostics, and city/state derived in memory at the edge before your IP address is discarded. Street addresses, house numbers, GPS coordinates, raw IP addresses, and URL query strings are never stored.</li>
-          <li><strong>Self-hosted Colorado autocomplete:</strong> Typing a Colorado city, town, area, or 5-digit ZIP code searches a bundled 21 KB static file (<span class="ds-about-code">api/v1/places.json</span>, built from public-domain US Census 2024 Gazetteer data) locally inside your browser. Street addresses and house numbers never leave your device while typing; unless analytics is opted out, an unrecognized non-address town or resort search (after a brief pause) logs a sanitized miss term so we know which places to add.</li>
-          <li><strong>Opt-in street lookup:</strong> Only if you explicitly tap <em>Search exact street via OpenStreetMap</em> for a specific street number does your browser send that single query (and your IP address) to OpenStreetMap's public Photon geocoder (<span class="ds-about-code">photon.komoot.io</span>), a third-party service we do not control. Once you pick a result, your browser converts it locally to a 6-character zone and discards the street address. City pills, ZIPs, GPS, coordinate strings, and saved short links never call Photon.</li>
+          <li><strong>Self-hosted Colorado ZIP &amp; city search:</strong> Typing a Colorado 5-digit ZIP code, city, town, or area searches a bundled 21 KB static file (<span class="ds-about-code">api/v1/places.json</span>, built from public-domain US Census 2024 Gazetteer data) 100% locally inside your browser with zero third-party geocoding calls. Unless analytics is opted out, an unrecognized non-address town or resort search (after a brief pause) logs a sanitized miss term so we know which places to add.</li>
           <li><strong>Local browser storage:</strong> Your device stores your last resort, direction (<span class="ds-about-code">wb</span> or <span class="ds-about-code">eb</span>), 6-character zone code, and (unless opted out) an anonymous random visitor ID for return-visit counts. Zero cookies are set.</li>
         </ul>
         <div class="ds-optout-row">

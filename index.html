@@ -93,11 +93,11 @@
     </div>
     <div class="ds-sheet__body">
       <div class="ds-search-row">
-        <input type="search" id="ds-address-input" class="ds-input" placeholder="Colorado city, ZIP, neighborhood, or street" autocomplete="off" />
+        <input type="search" id="ds-address-input" class="ds-input" placeholder="Colorado ZIP code or city" autocomplete="postal-code" inputmode="search" />
         <button type="button" id="ds-gps-btn" class="ds-pill-btn">GPS</button>
       </div>
       <div id="ds-suggest" class="ds-suggest" role="listbox" hidden></div>
-      <p class="ds-hint">Addresses convert locally to an anonymous 6-character zone (~0.4 mi) and are discarded. Nothing private enters the URL.</p>
+      <p class="ds-hint">Stays on your device. Converts to an anonymous 6-character zone (~0.4 mi) in your link.</p>
       <div class="ds-grid-pills" id="ds-hub-grid"></div>
     </div>
   </div>

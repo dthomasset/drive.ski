@@ -1343,6 +1343,9 @@ test('public repository files contain zero em-dashes, PII, or banned vendor/ML/C
     /\bthomasset\b/i,
     /open-meteo/i,
     /cotrip\.org/i,
+    /photon\.komoot\.io/i,
+    /honest disclosure/i,
+    /Search exact street via OpenStreetMap/i,
     /TOMTOM_API_KEY|HERE_API_KEY/i,
   ];
   for (const rel of files) {

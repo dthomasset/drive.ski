@@ -2,9 +2,8 @@
  * drive.ski - Pure Paper + Bare Interactive Curve Controller (Hybrid A)
  *
  * Thin static PWA over precomputed v2.0 JSON (/api/v1/index.json,
- * /api/v1/feeders.json, and /api/v1/resorts/{slug}.json). Searched addresses
- * convert locally via OpenStreetMap Photon into an anonymous 6-char geohash
- * (~0.4 mi) and are discarded before touching URLs or storage.
+ * /api/v1/feeders.json, and /api/v1/resorts/{slug}.json). Colorado ZIP codes,
+ * cities, and GPS resolve 100% locally into an anonymous 6-char geohash (~0.4 mi).
  */
 
 import {
@@ -44,8 +43,6 @@ import {
 } from './analytics.js';
 
 const STORAGE_KEY = 'drive_ski_state_v2';
-const PHOTON_URL = 'https://photon.komoot.io/api/';
-const CO_BBOX = '-106.5,38.5,-104.2,40.9';
 
 const state = {
   index: null,
@@ -621,44 +618,18 @@ function wireOriginSearch() {
     showToast(`Anonymous zone ${state.geohash}`);
   };
 
-  const runOptInStreetLookup = async (q) => {
-    suggest.innerHTML = '<div class="ds-suggest__item"><span>Searching OpenStreetMap...</span></div>';
-    suggest.hidden = false;
-    try {
-      const res = await fetch(`${PHOTON_URL}?q=${encodeURIComponent(q)}&bbox=${CO_BBOX}&limit=5`);
-      if (!res.ok) throw new Error('photon');
-      const data = await res.json();
-      const feats = (data.features || []).filter((f) => Array.isArray(f.geometry?.coordinates));
-      if (feats.length === 0) {
-        suggest.innerHTML = '<div class="ds-suggest__item"><span>No street matches found in Colorado</span></div>';
-        return;
-      }
-      suggest.innerHTML = feats
-        .map((f, idx) => {
-          const [lon, lat] = f.geometry.coordinates;
-          const gh = encodeGeohash(lat, lon, 6);
-          const p = f.properties || {};
-          const label = [p.housenumber && p.street ? `${p.housenumber} ${p.street}` : p.name || p.street, p.city || p.county]
-            .filter(Boolean)
-            .slice(0, 2)
-            .join(', ') || 'Colorado';
-          return `<button type="button" class="ds-suggest__item" data-idx="${idx}" role="option"><span>${esc(label)}</span><span class="ds-suggest__sub">${gh}</span></button>`;
-        })
-        .join('');
-      suggest.querySelectorAll('.ds-suggest__item').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const [lon, lat] = feats[Number(btn.dataset.idx)].geometry.coordinates;
-          selectZone(encodeGeohash(lat, lon, 6), 'street_optin');
-        });
-      });
-    } catch (err) {
-      trackClientError('photon_lookup', err);
-      suggest.innerHTML = '<div class="ds-suggest__item"><span>Street lookup unavailable; pick a city or ZIP</span></div>';
+  let latestTopChoice = null;
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && latestTopChoice) {
+      e.preventDefault();
+      selectZone(latestTopChoice.gh, latestTopChoice.method);
     }
-  };
+  });
 
   input.addEventListener('input', () => {
     const q = input.value.trim();
+    latestTopChoice = null;
     if (q.length < 2) {
       suggest.hidden = true;
       suggest.innerHTML = '';
@@ -668,6 +639,7 @@ function wireOriginSearch() {
     const direct = parseLatLonString(q);
     if (direct) {
       const gh = encodeGeohash(direct.lat, direct.lon, 6);
+      latestTopChoice = { gh, method: 'coords' };
       suggest.innerHTML = `<button type="button" class="ds-suggest__item" role="option"><span>Use coordinates</span><span class="ds-suggest__sub">${gh}</span></button>`;
       suggest.hidden = false;
       suggest.querySelector('button').addEventListener('click', () => selectZone(gh, 'coords'));
@@ -677,35 +649,41 @@ function wireOriginSearch() {
     const matches = searchLocalPlaces(state.places, q, 6);
     if (matches.length === 0 && q.length >= 3) {
       trackDebouncedSearchMiss(analytics, state.searchMissTimer, state.lastSearchMissKey, {
-        query: q, hasStreetOptIn: looksLikeStreetQuery(q) || q.length >= 4, resort: state.resort,
+        query: q, hasStreetOptIn: false, resort: state.resort,
       });
     } else {
       clearTimeout(state.searchMissTimer.id);
     }
-    const itemsHtml = matches
-      .map(
-        (m, idx) =>
-          `<button type="button" class="ds-suggest__item" data-local="${idx}" role="option"><span>${esc(m.label)} <span style="color:var(--muted);font-weight:400;">· ${esc(m.sub)}</span></span><span class="ds-suggest__sub">${m.geohash}</span></button>`,
-      )
-      .join('');
 
-    const showStreetOptIn = looksLikeStreetQuery(q) || (matches.length === 0 && q.length >= 4);
-    const optInHtml = showStreetOptIn
-      ? `<button type="button" class="ds-suggest__item" data-street="1" role="option"><span>Search exact street via OpenStreetMap →</span><span class="ds-suggest__sub">opt-in</span></button>`
-      : '';
-
-    if (!itemsHtml && !optInHtml) {
-      suggest.hidden = true;
-      suggest.innerHTML = '';
+    if (matches.length > 0) {
+      latestTopChoice = { gh: matches[0].geohash, method: 'local_place' };
+      suggest.innerHTML = matches
+        .map(
+          (m, idx) =>
+            `<button type="button" class="ds-suggest__item" data-local="${idx}" role="option"><span>${esc(m.label)} <span style="color:var(--muted);font-weight:400;">· ${esc(m.sub)}</span></span><span class="ds-suggest__sub">${m.geohash}</span></button>`,
+        )
+        .join('');
+      suggest.hidden = false;
+      suggest.querySelectorAll('[data-local]').forEach((btn) => {
+        btn.addEventListener('click', () => selectZone(matches[Number(btn.dataset.local)].geohash, 'local_place'));
+      });
       return;
     }
 
-    suggest.innerHTML = itemsHtml + optInHtml;
-    suggest.hidden = false;
-    suggest.querySelectorAll('[data-local]').forEach((btn) => {
-      btn.addEventListener('click', () => selectZone(matches[Number(btn.dataset.local)].geohash, 'local_place'));
-    });
-    suggest.querySelector('[data-street]')?.addEventListener('click', () => runOptInStreetLookup(q));
+    if (looksLikeStreetQuery(q)) {
+      suggest.innerHTML = '<div class="ds-suggest__item"><span>Enter your 5-digit Colorado ZIP code, city, or tap GPS</span></div>';
+      suggest.hidden = false;
+      return;
+    }
+
+    if (q.length >= 3) {
+      suggest.innerHTML = '<div class="ds-suggest__item"><span>No Colorado ZIP or city match; try a 5-digit ZIP or GPS</span></div>';
+      suggest.hidden = false;
+      return;
+    }
+
+    suggest.hidden = true;
+    suggest.innerHTML = '';
   });
 
   gpsBtn?.addEventListener('click', () => {
