@@ -173,6 +173,9 @@ async function handleBeacon(request, env, ctx, nowMs, isHttps) {
       headers: { 'Content-Type': 'application/json', Vary: 'Origin', ...securityHeaders({ isHttps }) },
     });
   }
+  if (isAuthenticatedInternalRequest(request, env?.INTERNAL_SECRET)) {
+    return new Response(null, { status: 204, headers: beaconHeaders(originCheck.allowedOrigin, isHttps) });
+  }
   if (!isAllowedBeaconContentType(request.headers.get('Content-Type'))) {
     return new Response(JSON.stringify({ error: 'Unsupported Content-Type' }), {
       status: 415,

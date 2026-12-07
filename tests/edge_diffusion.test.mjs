@@ -786,3 +786,55 @@ test('viral-spike edge resilience: fail-open /_p 204, streaming byte caps, MCP b
   assert.equal(r502.status, 502);
   assert.equal(r502.headers.get('X-Content-Type-Options'), 'nosniff');
 });
+
+test('POST /_p suppresses D1 writes for authenticated X-DriveSki-Internal monitors while logging unauthenticated beacons', async () => {
+  const db = makeFakeD1();
+  const ctx = makeFakeCtx();
+  const worker = createEdgeHandler({ fetchImpl: async () => new Response('ok'), nowFn: () => Date.parse('2026-12-07T14:50:00Z') });
+  const env = { ANALYTICS_DB: db, INTERNAL_SECRET: 'internal-monitor-sec' };
+  const body = JSON.stringify({
+    batch: [{ event: 'session_start', distinct_id: 'vis_monitor1234', properties: { entry_source: 'direct' } }],
+  });
+
+  // Authenticated monitor request -> 204, 0 D1 inserts
+  const resAuth = await worker.fetch(
+    attachCf(
+      new Request('https://drive.ski/_p', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://drive.ski',
+          'Content-Type': 'application/json',
+          'X-DriveSki-Internal': 'internal-monitor-sec',
+        },
+        body,
+      }),
+      { city: 'Boulder', regionCode: 'CO', country: 'US', asn: 7922, asOrganization: 'Comcast' },
+    ),
+    env,
+    ctx,
+  );
+  assert.equal(resAuth.status, 204);
+  await ctx.flush();
+  assert.equal(db.inserted.length, 0);
+
+  // Wrong/spoofed secret -> still logs normally
+  const resSpoof = await worker.fetch(
+    attachCf(
+      new Request('https://drive.ski/_p', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://drive.ski',
+          'Content-Type': 'application/json',
+          'X-DriveSki-Internal': 'wrong-secret',
+        },
+        body,
+      }),
+      { city: 'Denver', regionCode: 'CO', country: 'US', asn: 7922, asOrganization: 'Comcast' },
+    ),
+    env,
+    ctx,
+  );
+  assert.equal(resSpoof.status, 204);
+  await ctx.flush();
+  assert.equal(db.inserted.length, 1);
+});
