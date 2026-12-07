@@ -449,11 +449,6 @@ test('edge worker v2.1 MCP protocol header, new validation error classes, canoni
     errorKind: 'mcp_client_error',
     errorName: 'invalid_detail',
   });
-  assert.deepEqual(classifyMcpError({ result: { isError: true, content: [{ text: 'Invalid time_of_day: expected one of ski_day, afternoon_evening, all.' }] } }), {
-    httpStatus: 400,
-    errorKind: 'mcp_client_error',
-    errorName: 'invalid_param',
-  });
   assert.deepEqual(classifyMcpError({ result: { isError: true, content: [{ text: 'Invalid confidence_level: expected one of typical, conservative.' }] } }), {
     httpStatus: 400,
     errorKind: 'mcp_client_error',

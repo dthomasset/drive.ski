@@ -1,8 +1,8 @@
 /**
  * drive.ski - Multi-Resort Comparison Solver (`compare_resorts`)
  *
- * Reads the compact Option 1 `/api/v1/compare.json` schema (hoisted
- * `resorts[slug].routes` + merged `wb`/`eb` tuple arrays) and solves
+ * Reads the compact `/api/v1/compare.json` schema (hoisted
+ * `resorts[slug].routes` + ski-day `wb`/`eb` tuple arrays) and solves
  * door-to-door multi-gateway rankings using `/api/v1/feeders.json`.
  */
 
@@ -12,14 +12,13 @@ import {
   formatDurationHuman,
   interpFeeders,
   resolveOriginZone,
+  solveAdaptiveRouteDay,
   solveArriveBy,
-  solveRouteSlotsForWindow,
 } from '../js/view_model.js';
 import {
   VALID_CONFIDENCE_LEVELS,
   VALID_PASSES,
   VALID_SORT_BY,
-  VALID_TIME_OF_DAY,
   bandBounds,
   buildShortUrl,
   isPlainObject,
@@ -32,10 +31,6 @@ import {
   tryResolveOriginWithoutPlaces,
 } from './args.mjs';
 import { DEFAULT_UPSTREAM_TIMEOUT_MS, fetchJson } from './http.mjs';
-
-const WB_SKI_MAX_HOUR = 11;
-const EB_TOWN_SKI_MAX_HOUR = 19;
-const EB_DAY_SKI_MAX_HOUR = 16;
 
 function tupleToHourRow(row) {
   const dMin = Number.isFinite(row[4]) ? row[4] : 0;
@@ -53,10 +48,9 @@ function tupleToHourRow(row) {
   };
 }
 
-function splitMergedDirBlock(rawBlock, routesMap, skiMaxHour) {
-  if (!isPlainObject(rawBlock)) return { base: null, ext: null };
-  const base = {};
-  const ext = {};
+function unpackCompareDirBlock(rawBlock, routesMap) {
+  if (!isPlainObject(rawBlock)) return null;
+  const out = {};
   for (const [gwId, gwVal] of Object.entries(rawBlock)) {
     const rawTuples = Array.isArray(gwVal) ? gwVal : Array.isArray(gwVal?.h) ? gwVal.h : null;
     if (!rawTuples) continue;
@@ -66,51 +60,29 @@ function splitMergedDirBlock(rawBlock, routesMap, skiMaxHour) {
         gwId,
     );
     const distM = !Array.isArray(gwVal) && Number.isFinite(gwVal?.dist_m) ? gwVal.dist_m : 0;
-    const baseHours = [];
-    const extHours = [];
+    const hours = [];
     for (const tuple of rawTuples) {
       if (!Array.isArray(tuple) || tuple.length < 4 || !Number.isFinite(tuple[0]) || !Number.isFinite(tuple[1])) {
         continue;
       }
-      const row = tupleToHourRow(tuple);
-      if (row.h <= skiMaxHour) baseHours.push(row);
-      else extHours.push(row);
+      hours.push(tupleToHourRow(tuple));
     }
-    if (baseHours.length > 0) base[gwId] = { route, dist_m: distM, hours: baseHours };
-    if (extHours.length > 0) ext[gwId] = { route, dist_m: distM, hours: extHours };
+    if (hours.length > 0) out[gwId] = { route, dist_m: distM, hours };
   }
-  return {
-    base: Object.keys(base).length > 0 ? base : null,
-    ext: Object.keys(ext).length > 0 ? ext : null,
-  };
-}
-
-function mergeOptionalBlock(primary, fallback) {
-  if (!primary) return fallback;
-  if (!fallback) return primary;
-  return { ...fallback, ...primary };
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 export function unpackCompareResortDay(dayObj, resortDayRaw, resortMeta = {}) {
   if (!isPlainObject(resortDayRaw)) return null;
   const routesMap = resortMeta?.routes || {};
-  const wbSplit = splitMergedDirBlock(resortDayRaw.wb, routesMap, WB_SKI_MAX_HOUR);
-  const ebSkiMax = resortMeta?.has_evening_town ? EB_TOWN_SKI_MAX_HOUR : EB_DAY_SKI_MAX_HOUR;
-  const ebSplit = splitMergedDirBlock(resortDayRaw.eb, routesMap, ebSkiMax);
-  // Gracefully merge additive legacy wb_ext / eb_ext blocks if present.
-  const wbExtLegacy = splitMergedDirBlock(resortDayRaw.wb_ext, routesMap, -1).ext;
-  const ebExtLegacy = splitMergedDirBlock(resortDayRaw.eb_ext, routesMap, -1).ext;
-
   return {
     date: dayObj.date,
     day_label: dayObj.day_label,
     day_kind: dayObj.day_kind,
     horizon_days: dayObj.horizon_days ?? 0,
     is_holiday: Boolean(dayObj.is_holiday),
-    wb: wbSplit.base,
-    wb_ext: mergeOptionalBlock(wbSplit.ext, wbExtLegacy),
-    eb: ebSplit.base,
-    eb_ext: mergeOptionalBlock(ebSplit.ext, ebExtLegacy),
+    wb: unpackCompareDirBlock(resortDayRaw.wb, routesMap),
+    eb: unpackCompareDirBlock(resortDayRaw.eb, routesMap),
   };
 }
 
@@ -121,11 +93,11 @@ export function solveCompareResortOnDay(
   resortDayRaw,
   feederMap,
   localTime,
-  { dir, timeOfDay, arriveByHour, confidenceLevel },
+  { dir, arriveByHour, confidenceLevel },
 ) {
   const unpacked = unpackCompareResortDay(dayObj, resortDayRaw, meta);
   const solved = unpacked
-    ? solveRouteSlotsForWindow(unpacked, dir, feederMap, meta, localTime, timeOfDay)
+    ? solveAdaptiveRouteDay(unpacked, dir, feederMap, meta, localTime)
     : null;
   if (!solved) {
     return { slug, meta, solved: null, hourly: [], bestPt: null, arriveByRec: null, pastWindow: true };
@@ -154,7 +126,6 @@ export async function executeCompareResorts(
 ) {
   const dirResolved = resolveMcpDirection(safeArgs.direction);
   const passFilter = resolveMcpEnum(safeArgs.pass, 'pass', VALID_PASSES, null);
-  const timeOfDay = resolveMcpEnum(safeArgs.time_of_day, 'time_of_day', VALID_TIME_OF_DAY, 'ski_day');
   const confidenceLevel = resolveMcpEnum(safeArgs.confidence_level, 'confidence_level', VALID_CONFIDENCE_LEVELS, 'typical');
   const sortBy = resolveMcpEnum(safeArgs.sort_by, 'sort_by', VALID_SORT_BY, 'duration');
   const arriveByHour = resolveMcpArriveBy(safeArgs.arrive_by);
@@ -215,7 +186,7 @@ export async function executeCompareResorts(
     });
   }
 
-  const solveOpts = { dir: dirResolved.dir, timeOfDay, arriveByHour, confidenceLevel };
+  const solveOpts = { dir: dirResolved.dir, arriveByHour, confidenceLevel };
   const day0Cache = new Map();
   let dayObj;
   if (dateResolved.dateIso) {
@@ -298,7 +269,6 @@ export async function executeCompareResorts(
       delay_min: delayMin,
       recommended_route: (useArriveBy ? arriveByRec.route : solved?.recommendedRoute) || '',
       corridor_status: corridorStatus,
-      parking_live_status: meta.parking_live_status ?? null,
       data_quality: String(meta.data_quality || 'high'),
       caveat: String(meta.caveat || ''),
       confidence_pct: Math.round(solved?.confidencePct ?? 50),
@@ -344,7 +314,6 @@ export async function executeCompareResorts(
     direction_fallback: dirResolved.fallback,
     direction_note: dirResolved.note,
     pass_filter: passFilter,
-    time_of_day: timeOfDay,
     confidence_level: confidenceLevel,
     sort_by: sortBy,
     arrive_by: arriveByHour !== null ? formatDecimalClock(arriveByHour) : null,

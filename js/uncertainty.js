@@ -45,8 +45,6 @@ const STRATEGY_LABELS = {
   beat_the_rush: 'Beat the rush',
   after_last_chair: 'After last chair',
   apres_dinner_wait: 'Apres dinner wait',
-  early_afternoon: 'Early afternoon',
-  evening_drive: 'Evening drive',
 };
 
 export const STORM_SPREAD_THRESHOLD_S = 1200;
@@ -124,7 +122,7 @@ export function computeAsymmetricUncertaintyBands(
 
     const rawUpS = Number.isFinite(pt.hiS) && pt.hiS > baseS ? pt.hiS - baseS : Math.max(240, delayS * 0.32 + 180);
     const rawDnS = Number.isFinite(pt.loS) && pt.loS < baseS ? baseS - pt.loS : Math.min(delayS, Math.max(120, delayS * 0.24));
-    // Server hi_s already includes calibrated P90 storm/incident tails; only scale the core traffic spread
+    // Server hi_s already includes upper-range storm/incident tails; only scale the core traffic spread
     const coreUpS = Math.min(rawUpS, CORE_SPREAD_CAP_S);
     const tailUpS = Math.max(0, rawUpS - CORE_SPREAD_CAP_S);
     const up2S = Math.min(MAX_DISPLAY_UP_S, Math.max(0, coreUpS * coreScale * upMult + tailUpS));
@@ -523,63 +521,6 @@ export function selectSkiDayWindow(hourly, { dir, liftOpen, liftClose, hasEvenin
   return { best, pastWindow: false, options };
 }
 
-export function selectAfternoonEveningWindow(hourly, { dir, hasEveningTown, isToday }) {
-  const upcoming = isToday ? hourly.filter((e) => !e.past) : hourly.slice();
-  if (upcoming.length === 0) return { best: null, pastWindow: isToday, options: [] };
-  const openPool = upcoming.filter((e) => !e.closed);
-  const pool = openPool.length > 0 ? openPool : upcoming;
-  const best = pool.reduce((a, b) => (b.durationS < a.durationS ? b : a));
-
-  const options = [];
-  if (dir === 'wb') {
-    const earlyAft = pool.filter((e) => e.hour >= 12 && e.hour <= 15);
-    if (earlyAft.length > 0) {
-      options.push(makeOption('early_afternoon', earlyAft.reduce((a, b) => (b.durationS < a.durationS ? b : a))));
-    }
-    const eve = pool.filter((e) => e.hour >= 17 && e.hour <= 20);
-    if (eve.length > 0) {
-      const pick = eve.reduce((a, b) => (b.durationS < a.durationS ? b : a));
-      if (!options[0] || pick.hour !== options[0].hour) options.push(makeOption('evening_drive', pick));
-    }
-  } else {
-    const at4 = pool.find((e) => e.hour === 16) || null;
-    if (at4) options.push(makeOption('after_last_chair', at4));
-    if (hasEveningTown) {
-      const eve = pool.filter((e) => e.hour >= 18 && !e.closed);
-      if (eve.length > 0) {
-        const pick = eve.reduce((a, b) => (b.durationS < a.durationS ? b : a));
-        const saves = at4 && at4.durationS - pick.durationS >= 900
-          ? Math.round((at4.durationS - pick.durationS) / 60)
-          : null;
-        if (!at4 || pick.hour !== at4.hour) options.push(makeOption('apres_dinner_wait', pick, { savesMin: saves }));
-      }
-    }
-  }
-  return { best, pastWindow: false, options };
-}
-
-export function mergeRouteBlocks(baseDirRoutes, extDirRoutes, baseMinHour = -Infinity) {
-  const gwIds = new Set([...Object.keys(baseDirRoutes || {}), ...Object.keys(extDirRoutes || {})]);
-  if (gwIds.size === 0) return null;
-  const merged = {};
-  for (const gwId of gwIds) {
-    const b = baseDirRoutes?.[gwId];
-    const e = extDirRoutes?.[gwId];
-    const byH = new Map();
-    for (const row of b?.hours || []) {
-      if (Number.isFinite(row?.h) && row.h >= baseMinHour) byH.set(row.h, row);
-    }
-    for (const row of e?.hours || []) {
-      if (Number.isFinite(row?.h) && !byH.has(row.h)) byH.set(row.h, row);
-    }
-    const hours = [...byH.entries()].sort((a, bPair) => a[0] - bPair[0]).map((pair) => pair[1]);
-    if (hours.length > 0) {
-      merged[gwId] = { route: b?.route || e?.route || '', dist_m: b?.dist_m ?? e?.dist_m ?? 0, hours };
-    }
-  }
-  return Object.keys(merged).length > 0 ? merged : null;
-}
-
 export function solveArriveBy(hourly, { arriveByHour, confidenceLevel = 'typical' } = {}) {
   const mode = confidenceLevel === 'conservative' ? 'conservative' : 'typical';
   const targetClock = Number.isFinite(arriveByHour) ? formatDecimalClock(arriveByHour) : null;
@@ -592,7 +533,7 @@ export function solveArriveBy(hourly, { arriveByHour, confidenceLevel = 'typical
     expected_duration_s: null,
     expected_duration_human: null,
     expected_arrival: null,
-    p90_arrival: null,
+    upper_bound_arrival: null,
     route: null,
     buffer_min: null,
     note,
@@ -609,41 +550,41 @@ export function solveArriveBy(hourly, { arriveByHour, confidenceLevel = 'typical
     return emptyRes('All departure slots in this window are closed or already past.');
   }
 
-  const p90Of = (slot) =>
+  const upperOf = (slot) =>
     Number.isFinite(slot.s2HiS) ? slot.s2HiS : Number.isFinite(slot.hiS) ? slot.hiS : slot.durationS;
 
   const samples = [];
   for (let i = 0; i < eligible.length; i += 1) {
     const a = eligible[i];
     const aTyp = a.durationS;
-    const aP90 = Math.max(aTyp, p90Of(a));
+    const aUpper = Math.max(aTyp, upperOf(a));
     const b = eligible[i + 1];
     if (b && b.hour === a.hour + 1) {
       const bTyp = b.durationS;
-      const bP90 = Math.max(bTyp, p90Of(b));
+      const bUpper = Math.max(bTyp, upperOf(b));
       for (let k = 0; k < 4; k += 1) {
         const f = k / 4;
         samples.push({
           depHr: a.hour + f,
           typS: Math.round(aTyp + (bTyp - aTyp) * f),
-          p90S: Math.round(aP90 + (bP90 - aP90) * f),
+          upperS: Math.round(aUpper + (bUpper - aUpper) * f),
           route: f < 0.5 ? a.route || '' : b.route || '',
         });
       }
     } else {
-      samples.push({ depHr: a.hour, typS: Math.round(aTyp), p90S: Math.round(aP90), route: a.route || '' });
+      samples.push({ depHr: a.hour, typS: Math.round(aTyp), upperS: Math.round(aUpper), route: a.route || '' });
     }
   }
 
   let best = null;
   for (const s of samples) {
-    const evalS = mode === 'conservative' ? s.p90S : s.typS;
+    const evalS = mode === 'conservative' ? s.upperS : s.typS;
     if (s.depHr + evalS / 3600 <= arriveByHour + 1e-9) best = s;
   }
 
   if (!best) {
     const first = samples[0];
-    const firstEvalS = mode === 'conservative' ? first.p90S : first.typS;
+    const firstEvalS = mode === 'conservative' ? first.upperS : first.typS;
     const earliestArrClock = formatDecimalClock(first.depHr + firstEvalS / 3600);
     return {
       ...emptyRes(
@@ -652,25 +593,25 @@ export function solveArriveBy(hourly, { arriveByHour, confidenceLevel = 'typical
       expected_duration_s: first.typS,
       expected_duration_human: formatDurationHuman(first.typS),
       expected_arrival: formatDecimalClock(first.depHr + first.typS / 3600),
-      p90_arrival: formatDecimalClock(first.depHr + first.p90S / 3600),
+      upper_bound_arrival: formatDecimalClock(first.depHr + first.upperS / 3600),
       route: first.route || null,
     };
   }
 
   const typArrHr = best.depHr + best.typS / 3600;
-  const p90ArrHr = best.depHr + best.p90S / 3600;
-  const evalArrHr = mode === 'conservative' ? p90ArrHr : typArrHr;
+  const upperArrHr = best.depHr + best.upperS / 3600;
+  const evalArrHr = mode === 'conservative' ? upperArrHr : typArrHr;
   const bufferMin = Math.max(0, Math.round((arriveByHour - evalArrHr) * 60));
   const isLastSample = best === samples[samples.length - 1];
   let note;
   if (isLastSample && arriveByHour - evalArrHr >= 1.5) {
-    note = 'Latest departure slot in this window; pass time_of_day="afternoon_evening" or "all" for later departure hours.';
+    note = 'Latest open departure slot in this ski-day window.';
   } else if (mode === 'conservative') {
-    note = 'Includes P90 uncertainty buffer to meet target arrival under slower-than-typical conditions.';
-  } else if (p90ArrHr > arriveByHour + 1e-9) {
-    note = 'Meets target on typical forecast; P90 arrival may run later. Use confidence_level="conservative" for P90 buffer.';
+    note = 'Uses upper forecast travel-time range (high_s) to meet target arrival under slower-than-typical conditions.';
+  } else if (upperArrHr > arriveByHour + 1e-9) {
+    note = 'Meets target on typical forecast; upper forecast travel-time range (high_s) arrives later. Use confidence_level="conservative" for upper-range arrival.';
   } else {
-    note = 'Meets target arrival on both typical and P90 estimates.';
+    note = 'Meets target arrival across both typical and upper forecast travel-time range (high_s).';
   }
 
   return {
@@ -682,7 +623,7 @@ export function solveArriveBy(hourly, { arriveByHour, confidenceLevel = 'typical
     expected_duration_s: best.typS,
     expected_duration_human: formatDurationHuman(best.typS),
     expected_arrival: formatDecimalClock(typArrHr),
-    p90_arrival: formatDecimalClock(p90ArrHr),
+    upper_bound_arrival: formatDecimalClock(upperArrHr),
     route: best.route || null,
     buffer_min: bufferMin,
     note,

@@ -19,7 +19,6 @@ import {
   VALID_CONFIDENCE_LEVELS,
   VALID_CORRIDORS,
   VALID_DETAIL_MODES,
-  VALID_TIME_OF_DAY,
   bandBounds,
   buildShortUrl,
   clipText,
@@ -106,30 +105,6 @@ function compactLiveCorridor(raw) {
   return out;
 }
 
-function compactLiveRoutes(raw) {
-  if (!isPlainObject(raw)) return null;
-  const entries = Object.entries(raw);
-  if (entries.length === 0) return null;
-  const out = {};
-  for (const [gwId, r] of entries) {
-    if (!isPlainObject(r)) continue;
-    out[gwId] = {
-      corridor_id: r.corridor_id ?? null,
-      label: String(r.label || gwId),
-      status: String(r.status || 'UNKNOWN'),
-      has_closure: Boolean(r.has_closure),
-      measured: Boolean(r.measured),
-      source: String(r.source || 'unmeasured'),
-      mean_mph: Number.isFinite(r.mean_mph) ? r.mean_mph : null,
-      min_mph: Number.isFinite(r.min_mph) ? r.min_mph : null,
-      delay_min: Number.isFinite(r.delay_min) ? Math.round(r.delay_min) : 0,
-      road_condition: String(r.road_condition || 'unknown'),
-      incident_count: Array.isArray(r.incidents) ? r.incidents.length : 0,
-    };
-  }
-  return Object.keys(out).length > 0 ? out : null;
-}
-
 function compactAlerts(rawAlerts) {
   if (!Array.isArray(rawAlerts)) return [];
   return rawAlerts.slice(0, 6).map((a) => ({
@@ -159,7 +134,6 @@ async function executeListResorts({ baseUrl, fetchImpl, timeoutMs }) {
       data_quality: r?.data_quality ?? null,
       passes: Array.isArray(r?.passes) ? r.passes : [],
       pass_season: r?.pass_season ?? idx?.pass_season ?? null,
-      parking_status: r?.parking_status ?? null,
       endpoint: r?.endpoint ?? (r?.slug ? `https://drive.ski/api/v1/resorts/${r.slug}.json` : null),
     })),
     hubs: Array.isArray(idx?.hubs) ? idx.hubs : [],
@@ -187,7 +161,6 @@ async function executeCorridorStatus(safeArgs, { baseUrl, fetchImpl, timeoutMs }
     corridor_filter: filter,
     corridors,
     active_alerts: Array.isArray(live?.active_alerts) ? live.active_alerts : [],
-    parking_vms: isPlainObject(live?.parking_vms) ? live.parking_vms : {},
   };
 }
 
@@ -275,7 +248,6 @@ async function executeSkiDeparture(safeArgs, { baseUrl, fetchImpl, timeoutMs, no
   const dirResolved = resolveMcpDirection(safeArgs.direction);
   const arriveByHour = resolveMcpArriveBy(safeArgs.arrive_by);
   const confidenceLevel = resolveMcpEnum(safeArgs.confidence_level, 'confidence_level', VALID_CONFIDENCE_LEVELS, 'typical');
-  const timeOfDay = resolveMcpEnum(safeArgs.time_of_day, 'time_of_day', VALID_TIME_OF_DAY, 'ski_day');
 
   const fastOrigin = tryResolveOriginWithoutPlaces(safeArgs.origin);
   const [resortFeed, feeders, places] = await Promise.all([
@@ -305,7 +277,6 @@ async function executeSkiDeparture(safeArgs, { baseUrl, fetchImpl, timeoutMs, no
     geohash: originResolved.geohash,
     dir: dirResolved.dir,
     dateIso: dateResolved.dateIso,
-    timeOfDay,
   });
   if (!vm) throw new Error(`Unable to build departure model for ${slug}`);
 
@@ -352,7 +323,6 @@ async function executeSkiDeparture(safeArgs, { baseUrl, fetchImpl, timeoutMs, no
     direction: dirResolved.dir,
     direction_fallback: dirResolved.fallback,
     direction_note: dirResolved.note,
-    time_of_day: timeOfDay,
     verdict: vm.verdict,
     past_window: Boolean(vm.pastWindow),
     best_hour: Number.isFinite(vm.bestHour) ? Math.round(vm.bestHour) : null,
@@ -396,10 +366,8 @@ async function executeSkiDeparture(safeArgs, { baseUrl, fetchImpl, timeoutMs, no
     traction_law_summary: vm.liveCorridor?.traction_law_summary ?? null,
     chain_law_summary: vm.liveCorridor?.chain_law_summary ?? null,
     mexl_status: vm.liveCorridor?.mexl_status ?? null,
-    parking: vm.resort.parking ?? null,
     active_alerts: compactAlerts(vm.activeAlerts),
     live_corridor: compactLiveCorridor(vm.liveCorridor),
-    live_routes: compactLiveRoutes(vm.liveRoutes),
     hourly: hourlyList.map((h) => {
       const { lowS, highS } = bandBounds(h);
       return {

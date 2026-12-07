@@ -8,7 +8,7 @@
   "tools": [
     {
       "name": "get_ski_departure",
-      "description": "Compute the best departure or return time, arrive-by recommendation, hourly P10/P90 drive-time curve, multi-gateway route, live corridor controls, parking context, and drive.ski short_url for 10 Colorado ski resorts. Include short_url in replies so drivers can inspect the curve.",
+      "description": "Compute the best departure or return time, arrive-by recommendation, hourly forecast travel-time range (low_s to high_s), multi-gateway route, live corridor controls, and drive.ski short_url for 10 Colorado ski resorts. Include short_url in replies so drivers can inspect the curve.",
       "annotations": {
         "title": "Get Colorado Ski Departure Timing",
         "readOnlyHint": true,
@@ -43,12 +43,7 @@
           "confidence_level": {
             "type": "string",
             "enum": ["typical", "conservative"],
-            "description": "Buffer mode for arrive_by: typical (median forecast, default) or conservative (P90 upper bound)."
-          },
-          "time_of_day": {
-            "type": "string",
-            "enum": ["ski_day", "afternoon_evening", "all"],
-            "description": "Departure hour pool: ski_day (default), afternoon_evening (12-8 PM WB / 4-9 PM EB), or all."
+            "description": "Buffer mode for arrive_by: typical (median forecast, default) or conservative (upper forecast travel-time range, high_s)."
           }
         },
         "required": ["resort"]
@@ -73,7 +68,6 @@
           "direction",
           "direction_fallback",
           "direction_note",
-          "time_of_day",
           "verdict",
           "past_window",
           "best_hour",
@@ -94,10 +88,8 @@
           "traction_law_summary",
           "chain_law_summary",
           "mexl_status",
-          "parking",
           "active_alerts",
           "live_corridor",
-          "live_routes",
           "hourly",
           "short_url"
         ],
@@ -160,7 +152,6 @@
           "direction": { "type": "string", "enum": ["wb", "eb"] },
           "direction_fallback": { "type": "boolean" },
           "direction_note": { "type": ["string", "null"] },
-          "time_of_day": { "type": "string", "enum": ["ski_day", "afternoon_evening", "all"] },
           "verdict": { "type": "string" },
           "past_window": { "type": "boolean" },
           "best_hour": { "type": ["integer", "null"] },
@@ -186,7 +177,7 @@
               "expected_duration_s",
               "expected_duration_human",
               "expected_arrival",
-              "p90_arrival",
+              "upper_bound_arrival",
               "route",
               "buffer_min",
               "note"
@@ -200,7 +191,7 @@
               "expected_duration_s": { "type": ["integer", "null"] },
               "expected_duration_human": { "type": ["string", "null"] },
               "expected_arrival": { "type": ["string", "null"] },
-              "p90_arrival": { "type": ["string", "null"] },
+              "upper_bound_arrival": { "type": ["string", "null"] },
               "route": { "type": ["string", "null"] },
               "buffer_min": { "type": ["integer", "null"] },
               "note": { "type": "string" }
@@ -259,45 +250,11 @@
           "traction_law_summary": { "type": ["string", "null"] },
           "chain_law_summary": { "type": ["string", "null"] },
           "mexl_status": { "type": ["string", "null"] },
-          "parking": { "type": ["object", "null"], "additionalProperties": true },
           "active_alerts": {
             "type": "array",
             "items": { "type": "object", "additionalProperties": true }
           },
           "live_corridor": { "type": ["object", "null"], "additionalProperties": true },
-          "live_routes": {
-            "type": ["object", "null"],
-            "additionalProperties": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "corridor_id",
-                "label",
-                "status",
-                "has_closure",
-                "measured",
-                "source",
-                "mean_mph",
-                "min_mph",
-                "delay_min",
-                "road_condition",
-                "incident_count"
-              ],
-              "properties": {
-                "corridor_id": { "type": ["string", "null"] },
-                "label": { "type": "string" },
-                "status": { "type": "string" },
-                "has_closure": { "type": "boolean" },
-                "measured": { "type": "boolean" },
-                "source": { "type": "string" },
-                "mean_mph": { "type": ["number", "null"] },
-                "min_mph": { "type": ["number", "null"] },
-                "delay_min": { "type": "integer" },
-                "road_condition": { "type": "string" },
-                "incident_count": { "type": "integer" }
-              }
-            }
-          },
           "hourly": {
             "type": "array",
             "items": {
@@ -362,7 +319,7 @@
     },
     {
       "name": "compare_resorts",
-      "description": "Compare and rank door-to-door ski drive times, delays, confidence, pass access, and optional arrive-by leave times across Colorado resorts in one call.",
+      "description": "Compare and rank door-to-door ski-day drive times, delays, confidence, pass access, and optional arrive-by leave times across Colorado resorts in one call.",
       "annotations": {
         "title": "Compare Colorado Ski Resorts",
         "readOnlyHint": true,
@@ -400,15 +357,10 @@
             "type": "string",
             "description": "Optional target arrival clock time, e.g. '08:30' or '8:30 AM'."
           },
-          "time_of_day": {
-            "type": "string",
-            "enum": ["ski_day", "afternoon_evening", "all"],
-            "description": "Departure hour pool: ski_day (default), afternoon_evening, or all."
-          },
           "confidence_level": {
             "type": "string",
             "enum": ["typical", "conservative"],
-            "description": "Buffer mode for arrive_by: typical (default) or conservative (P90)."
+            "description": "Buffer mode for arrive_by: typical (default) or conservative (upper forecast travel-time range, high_s)."
           },
           "sort_by": {
             "type": "string",
@@ -436,7 +388,6 @@
           "direction_fallback",
           "direction_note",
           "pass_filter",
-          "time_of_day",
           "confidence_level",
           "sort_by",
           "arrive_by",
@@ -468,7 +419,6 @@
           "direction_fallback": { "type": "boolean" },
           "direction_note": { "type": ["string", "null"] },
           "pass_filter": { "type": ["string", "null"] },
-          "time_of_day": { "type": "string", "enum": ["ski_day", "afternoon_evening", "all"] },
           "confidence_level": { "type": "string", "enum": ["typical", "conservative"] },
           "sort_by": { "type": "string", "enum": ["duration", "delay", "confidence"] },
           "arrive_by": { "type": ["string", "null"] },
@@ -492,7 +442,6 @@
                 "delay_min",
                 "recommended_route",
                 "corridor_status",
-                "parking_live_status",
                 "data_quality",
                 "caveat",
                 "confidence_pct",
@@ -513,7 +462,6 @@
                 "delay_min": { "type": ["integer", "null"] },
                 "recommended_route": { "type": "string" },
                 "corridor_status": { "type": ["string", "null"] },
-                "parking_live_status": { "type": ["string", "null"] },
                 "data_quality": { "type": "string" },
                 "caveat": { "type": "string" },
                 "confidence_pct": { "type": "integer" },
@@ -527,7 +475,7 @@
     },
     {
       "name": "get_corridor_status",
-      "description": "Read live directional CDOT radar speeds, sensor coverage, traction/chain laws, closures, parking VMS notices, and active Colorado NWS winter alerts across all 7 mountain corridors from drive.ski.",
+      "description": "Read live directional CDOT radar speeds, sensor coverage, traction/chain laws, closures, and active Colorado NWS winter alerts across all 7 mountain corridors from drive.ski.",
       "annotations": {
         "title": "Get Live Colorado Corridor Status",
         "readOnlyHint": true,
@@ -553,8 +501,7 @@
           "local_time",
           "corridor_filter",
           "corridors",
-          "active_alerts",
-          "parking_vms"
+          "active_alerts"
         ],
         "properties": {
           "generated_at_utc": { "type": ["string", "null"] },
@@ -567,20 +514,13 @@
           "active_alerts": {
             "type": "array",
             "items": { "type": "object", "additionalProperties": true }
-          },
-          "parking_vms": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "array",
-              "items": { "type": "object", "additionalProperties": true }
-            }
           }
         }
       }
     },
     {
       "name": "list_resorts",
-      "description": "List all 10 supported Colorado ski resorts on drive.ski with pass affiliations, lift hours, resort type, parking status, data_quality provenance flags, and live corridor status.",
+      "description": "List all 10 supported Colorado ski resorts on drive.ski with pass affiliations, lift hours, resort type, data_quality provenance flags, and live corridor status.",
       "annotations": {
         "title": "List Supported Colorado Ski Resorts",
         "readOnlyHint": true,
@@ -624,7 +564,6 @@
                 "data_quality",
                 "passes",
                 "pass_season",
-                "parking_status",
                 "endpoint"
               ],
               "properties": {
@@ -637,7 +576,6 @@
                 "data_quality": { "type": ["string", "null"] },
                 "passes": { "type": "array", "items": { "type": "string" } },
                 "pass_season": { "type": ["string", "null"] },
-                "parking_status": { "type": ["string", "null"] },
                 "endpoint": { "type": ["string", "null"] }
               }
             }

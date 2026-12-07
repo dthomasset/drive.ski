@@ -118,16 +118,16 @@ function assertToolErrorContract(rpcReply, pattern) {
 
 function buildCompareFixture() {
   const specs = [
-    { slug: 'breck', name: 'Breckenridge', short: 'Breck', cid: 'I-70', passes: ['epic'], town: true, open: '08:55', close: '16:00', q: 'high', cav: '', baseS: 5100, d: 18, cf: 84, park: 'NO_VMS_ALERT', st: 'SLOW' },
-    { slug: 'keystone', name: 'Keystone', short: 'Keystone', cid: 'I-70', passes: ['epic'], town: true, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 4500, d: 12, cf: 86, park: 'NO_VMS_ALERT', st: 'SLOW' },
-    { slug: 'vail', name: 'Vail', short: 'Vail', cid: 'I-70', passes: ['epic'], town: true, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 6100, d: 22, cf: 83, park: 'FULL_VMS', st: 'SLOW' },
-    { slug: 'bc', name: 'Beaver Creek', short: 'Beaver Creek', cid: 'I-70', passes: ['epic'], town: true, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 6600, d: 24, cf: 81, park: 'NO_VMS_ALERT', st: 'SLOW' },
-    { slug: 'copper', name: 'Copper Mountain', short: 'Copper', cid: 'I-70', passes: ['ikon'], town: true, open: '09:00', close: '16:00', q: 'high', cav: '', baseS: 4650, d: 14, cf: 85, park: 'NO_VMS_ALERT', st: 'SLOW' },
-    { slug: 'abasin', name: 'Arapahoe Basin', short: 'A-Basin', cid: 'US-6', passes: ['ikon'], town: false, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 4200, d: 10, cf: 82, park: 'SHUNT_ACTIVE', st: 'SLOW' },
-    { slug: 'wp', name: 'Winter Park', short: 'Winter Park', cid: 'US-40', passes: ['ikon'], town: true, open: '09:00', close: '16:00', q: 'high', cav: '', baseS: 4300, d: 8, cf: 80, park: 'NO_VMS_ALERT', st: 'FLOWING' },
-    { slug: 'eldora', name: 'Eldora', short: 'Eldora', cid: 'CO-119', passes: ['ikon'], town: false, open: '09:00', close: '16:00', q: 'medium', cav: 'Secondary canyon estimated from cam CV and transit probes.', baseS: 2700, d: 4, cf: 68, park: 'NO_VMS_ALERT', st: 'FLOWING' },
-    { slug: 'steamboat', name: 'Steamboat', short: 'Steamboat', cid: 'US-40', passes: ['ikon'], town: true, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 9600, d: 6, cf: 78, park: 'NO_VMS_ALERT', st: 'FLOWING' },
-    { slug: 'loveland', name: 'Loveland', short: 'Loveland', cid: 'I-70', passes: ['independent'], town: false, open: '09:00', close: '16:00', q: 'high', cav: '', baseS: 3400, d: 6, cf: 88, park: 'NO_VMS_ALERT', st: 'FLOWING' },
+    { slug: 'breck', name: 'Breckenridge', short: 'Breck', cid: 'I-70', passes: ['epic'], town: true, open: '08:55', close: '16:00', q: 'high', cav: '', baseS: 5100, d: 18, cf: 84, st: 'SLOW' },
+    { slug: 'keystone', name: 'Keystone', short: 'Keystone', cid: 'I-70', passes: ['epic'], town: true, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 4500, d: 12, cf: 86, st: 'SLOW' },
+    { slug: 'vail', name: 'Vail', short: 'Vail', cid: 'I-70', passes: ['epic'], town: true, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 6100, d: 22, cf: 83, st: 'SLOW' },
+    { slug: 'bc', name: 'Beaver Creek', short: 'Beaver Creek', cid: 'I-70', passes: ['epic'], town: true, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 6600, d: 24, cf: 81, st: 'SLOW' },
+    { slug: 'copper', name: 'Copper Mountain', short: 'Copper', cid: 'I-70', passes: ['ikon'], town: true, open: '09:00', close: '16:00', q: 'high', cav: '', baseS: 4650, d: 14, cf: 85, st: 'SLOW' },
+    { slug: 'abasin', name: 'Arapahoe Basin', short: 'A-Basin', cid: 'US-6', passes: ['ikon'], town: false, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 4200, d: 10, cf: 82, st: 'SLOW' },
+    { slug: 'wp', name: 'Winter Park', short: 'Winter Park', cid: 'US-40', passes: ['ikon'], town: true, open: '09:00', close: '16:00', q: 'high', cav: '', baseS: 4300, d: 8, cf: 80, st: 'FLOWING' },
+    { slug: 'eldora', name: 'Eldora', short: 'Eldora', cid: 'CO-119', passes: ['ikon'], town: false, open: '09:00', close: '16:00', q: 'medium', cav: 'Secondary canyon estimated from cam CV and transit probes.', baseS: 2700, d: 4, cf: 68, st: 'FLOWING' },
+    { slug: 'steamboat', name: 'Steamboat', short: 'Steamboat', cid: 'US-40', passes: ['ikon'], town: true, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 9600, d: 6, cf: 78, st: 'FLOWING' },
+    { slug: 'loveland', name: 'Loveland', short: 'Loveland', cid: 'I-70', passes: ['independent'], town: false, open: '09:00', close: '16:00', q: 'high', cav: '', baseS: 3400, d: 6, cf: 88, st: 'FLOWING' },
   ];
   const resorts = {};
   const day0Resorts = {};
@@ -145,7 +145,6 @@ function buildCompareFixture() {
       lift_close: s.close,
       data_quality: s.q,
       caveat: s.cav,
-      parking_live_status: s.park,
       live_corridor_status: { wb: s.st, eb: 'FLOWING' },
       routes: {
         g_i70_morrison: 'I-70 Floyd Hill',
@@ -158,9 +157,6 @@ function buildCompareFixture() {
           [6, s.baseS + 300, s.baseS, s.baseS + 800, s.d + 6, 0, s.cf, pastFlag],
           [7, s.baseS, s.baseS - 200, s.baseS + 450, s.d, 0, s.cf, pastFlag],
           [8, s.baseS + 400, s.baseS + 100, s.baseS + 900, s.d + 8, 0, s.cf, pastFlag],
-          [14, s.baseS - 100, s.baseS - 250, s.baseS + 200, 4, 0, s.cf, 0],
-          [16, s.baseS + 600, s.baseS + 200, s.baseS + 1200, 18, 0, s.cf, 0],
-          [18, s.baseS - 200, s.baseS - 300, s.baseS + 100, 2, 0, s.cf, 0],
         ],
         g_us6_golden: [
           [6, s.baseS + 360, s.baseS + 60, s.baseS + 860, s.d + 6, 0, s.cf, pastFlag],
@@ -172,13 +168,7 @@ function buildCompareFixture() {
         g_i70_morrison: [
           [14, s.baseS, s.baseS - 200, s.baseS + 400, 8, 0, s.cf, 0],
           [16, s.baseS + 900, s.baseS + 400, s.baseS + 1500, 24, 0, s.cf, 0],
-          ...(s.town
-            ? [
-                [18, s.baseS + 200, s.baseS, s.baseS + 500, 6, 0, s.cf, 0],
-                [20, s.baseS - 150, s.baseS - 250, s.baseS + 150, 2, 0, s.cf, 0],
-                [21, s.baseS - 200, s.baseS - 300, s.baseS + 100, 0, 0, s.cf, 0],
-              ]
-            : []),
+          ...(s.town ? [[18, s.baseS + 200, s.baseS, s.baseS + 500, 6, 0, s.cf, 0]] : []),
         ],
       },
     });
@@ -214,8 +204,8 @@ function makeFixtureServer({ omitLive = false, liveStatus = 200 } = {}) {
       },
       hubs: [{ id: 'denver', label: 'Denver' }, { id: 'boulder', label: 'Boulder' }],
       resorts: [
-        { slug: 'breck', name: 'Breckenridge', corridor_id: 'I-70', lift_open: '08:55', lift_close: '16:00', data_quality: 'high', resort_type: 'destination_town', passes: ['epic'], pass_season: '2026-27', parking_status: 'NO_VMS_ALERT' },
-        { slug: 'eldora', name: 'Eldora', corridor_id: 'CO-119', lift_open: '09:00', lift_close: '16:00', data_quality: 'low_unmeasured', resort_type: 'day_area', passes: ['ikon'], pass_season: '2026-27', parking_status: 'NO_VMS_ALERT' },
+        { slug: 'breck', name: 'Breckenridge', corridor_id: 'I-70', lift_open: '08:55', lift_close: '16:00', data_quality: 'high', resort_type: 'destination_town', passes: ['epic'], pass_season: '2026-27' },
+        { slug: 'eldora', name: 'Eldora', corridor_id: 'CO-119', lift_open: '09:00', lift_close: '16:00', data_quality: 'low_unmeasured', resort_type: 'day_area', passes: ['ikon'], pass_season: '2026-27' },
       ],
       corridor_status_summary: { 'I-70': { wb_status: 'SLOW', wb_coverage_pct: 96.0 } },
     },
@@ -239,9 +229,6 @@ function makeFixtureServer({ omitLive = false, liveStatus = 200 } = {}) {
         'CO-119': { wb: { status: 'NO_DATA', coverage_pct: 0.0 }, eb: { status: 'NO_DATA', coverage_pct: 0.0 } },
       },
       active_alerts: [{ event: 'Winter Storm Warning', headline: 'Warning until 11 AM' }],
-      parking_vms: {
-        abasin: [{ message: 'A-BASIN LOTS FILLING USE SHUTTLE', issued_utc: '2026-12-06T04:55:00Z' }],
-      },
     },
     '/api/v1/corridor.json': {
       schema_version: '2.0',
@@ -344,14 +331,6 @@ function makeFixtureServer({ omitLive = false, liveStatus = 200 } = {}) {
         has_evening_town: true,
         passes: ['epic'],
         pass_season: '2026-27',
-        parking: {
-          live_status: 'NO_VMS_ALERT',
-          total_capacity_vehicles: 4200,
-          free_lots_count: 2,
-          paid_lots_count: 5,
-          provenance: 'cdot_vms_and_static_catalog',
-          active_vms_alerts: [],
-        },
         data_provenance: { data_quality: 'high', caveat: '' },
       },
       live_corridor: {
@@ -374,23 +353,6 @@ function makeFixtureServer({ omitLive = false, liveStatus = 200 } = {}) {
           mexl_status: 'MEXL Open',
         },
       },
-      live_routes: {
-        wb: {
-          g_us6_golden: {
-            corridor_id: 'US-6',
-            label: 'US-6 Clear Creek',
-            status: 'SLOW',
-            has_closure: false,
-            measured: true,
-            source: 'live_cam_cv',
-            mean_mph: 35,
-            min_mph: 30,
-            delay_min: 6,
-            road_condition: 'snowy',
-            incidents: [],
-          },
-        },
-      },
       active_alerts: [{ event: 'Winter Storm Warning', headline: 'Warning until 11 AM', severity: 'Severe', onset: '2026-12-06T04:00:00-07:00', ends: '2026-12-06T11:00:00-07:00' }],
       route_days: [
         {
@@ -406,18 +368,7 @@ function makeFixtureServer({ omitLive = false, liveStatus = 200 } = {}) {
               hours: [{ h: 6, m_s: 6000, lo_s: 5700, hi_s: 6400, d_m: 30, st: 'CONGESTED', cl: false, cf: 85, sn: 2, tc: -8, r: 'peak', past: true, act_s: 5820 }],
             },
           },
-          wb_ext: {
-            g_i70_morrison: {
-              route: 'I-70 Floyd Hill',
-              dist_m: 100000,
-              hours: [
-                { h: 14, m_s: 4500, lo_s: 4200, hi_s: 4900, d_m: 5, st: 'OPEN', cl: false, cf: 84, sn: 0, tc: -4, r: 'clear afternoon', past: true },
-                { h: 18, m_s: 4320, lo_s: 4100, hi_s: 4700, d_m: 2, st: 'OPEN', cl: false, cf: 84, sn: 0, tc: -7, r: 'evening clear', past: false },
-              ],
-            },
-          },
           eb: {},
-          eb_ext: {},
         },
         {
           date: '2026-12-06',
@@ -447,17 +398,6 @@ function makeFixtureServer({ omitLive = false, liveStatus = 200 } = {}) {
               ],
             },
           },
-          wb_ext: {
-            g_i70_morrison: {
-              route: 'I-70 Floyd Hill',
-              dist_m: 100000,
-              hours: [
-                { h: 12, m_s: 4500, lo_s: 4200, hi_s: 4900, d_m: 5, st: 'OPEN', cl: false, cf: 82, sn: 0, tc: -5, r: 'midday clear', past: false },
-                { h: 16, m_s: 5400, lo_s: 5000, hi_s: 6000, d_m: 18, st: 'SLOW', cl: false, cf: 80, sn: 0, tc: -6, r: 'friday drive-up', past: false },
-                { h: 19, m_s: 4200, lo_s: 4000, hi_s: 4600, d_m: 2, st: 'OPEN', cl: false, cf: 84, sn: 0, tc: -9, r: 'evening clear', past: false },
-              ],
-            },
-          },
           eb: {
             g_i70_morrison: {
               route: 'I-70 Floyd Hill',
@@ -466,16 +406,6 @@ function makeFixtureServer({ omitLive = false, liveStatus = 200 } = {}) {
                 { h: 14, m_s: 4800, lo_s: 4500, hi_s: 5300, d_m: 10, st: 'SLOW', cl: false, cf: 82, sn: 0, tc: -4, r: 'early exodus', past: false },
                 { h: 16, m_s: 6600, lo_s: 6000, hi_s: 7400, d_m: 38, st: 'CONGESTED', cl: false, cf: 80, sn: 0, tc: -5, r: 'peak return', past: false },
                 { h: 18, m_s: 5100, lo_s: 4800, hi_s: 5600, d_m: 14, st: 'SLOW', cl: false, cf: 82, sn: 0, tc: -7, r: 'easing', past: false },
-              ],
-            },
-          },
-          eb_ext: {
-            g_i70_morrison: {
-              route: 'I-70 Floyd Hill',
-              dist_m: 100000,
-              hours: [
-                { h: 20, m_s: 4200, lo_s: 4000, hi_s: 4600, d_m: 2, st: 'OPEN', cl: false, cf: 85, sn: 0, tc: -9, r: 'late clear', past: false },
-                { h: 21, m_s: 4140, lo_s: 3960, hi_s: 4500, d_m: 0, st: 'OPEN', cl: false, cf: 85, sn: 0, tc: -10, r: 'free flow', past: false },
               ],
             },
           },
@@ -555,10 +485,10 @@ test('stdio MCP server handles 2025-06-18 negotiation, tools/list, and all 5 too
       assert.equal(tool.annotations.openWorldHint, true);
       assert.equal(tool.outputSchema?.type, 'object', `${tool.name} missing outputSchema`);
     }
-    // Resort input keeps string (NO enum) so aliases never fail pre-flight
+    // Resort input keeps string (NO enum) so aliases never fail pre-flight; unverified surfaces stripped
     const depTool = byId[2].result.tools.find((t) => t.name === 'get_ski_departure');
     assert.equal(depTool.inputSchema.properties.resort.enum, undefined);
-    assert.deepEqual(depTool.inputSchema.properties.time_of_day.enum, ['ski_day', 'afternoon_evening', 'all']);
+    assert.equal(depTool.inputSchema.properties.time_of_day, undefined);
     assert.deepEqual(depTool.inputSchema.properties.confidence_level.enum, ['typical', 'conservative']);
 
     // 80302 resolves to Boulder ZIP (9xj5sk) -> picks US-6 Clear Creek with utm_source=mcp attribution
@@ -568,9 +498,10 @@ test('stdio MCP server handles 2025-06-18 negotiation, tools/list, and all 5 too
     assert.equal(depZip.short_url, 'https://drive.ski/?to=breck&dir=wb&at=9xj5sk&utm_source=mcp');
     assert.deepEqual(depZip.resort.passes, ['epic']);
     assert.equal(depZip.resort.pass_season, '2026-27');
-    assert.equal(depZip.parking.live_status, 'NO_VMS_ALERT');
     assert.match(depZip.traction_law_summary, /Code 15/);
-    assert.ok(depZip.live_routes.g_us6_golden);
+    assert.equal('parking' in depZip, false);
+    assert.equal('live_routes' in depZip, false);
+    assert.equal('time_of_day' in depZip, false);
 
     // "denver" (6 valid Base32 chars!) MUST resolve to Denver (9xj64f), NOT a random geohash!
     const depDenver = assertToolResultContract('get_ski_departure', byId[4]);
@@ -581,12 +512,12 @@ test('stdio MCP server handles 2025-06-18 negotiation, tools/list, and all 5 too
     const corr = assertToolResultContract('get_corridor_status', byId[5]);
     assert.deepEqual(Object.keys(corr.corridors), ['I-70']);
     assert.match(corr.corridors['I-70'].wb.traction_law_summary, /Code 15/);
-    assert.ok(Array.isArray(corr.parking_vms.abasin));
+    assert.equal('parking_vms' in corr, false);
 
     const list = assertToolResultContract('list_resorts', byId[6]);
     assert.equal(list.resorts.length, 2);
     assert.deepEqual(list.resorts[0].passes, ['epic']);
-    assert.equal(list.resorts[0].parking_status, 'NO_VMS_ALERT');
+    assert.equal('parking_status' in list.resorts[0], false);
 
     const receipts = assertToolResultContract('get_accuracy_receipts', byId[7]);
     assert.equal(receipts.summary.mae_min, 7.5);
@@ -692,10 +623,10 @@ test('Official MCP Registry server.json and .well-known/mcp-registry-auth satisf
   assert.match(authProof, /^v=MCPv1; k=ed25519; p=[A-Za-z0-9+/=]{43,44}$/);
 });
 
-test('get_ski_departure supports arrive_by (typical vs conservative P90), time_of_day (afternoon_evening & all), and strict zero-silent fallbacks', async () => {
+test('get_ski_departure supports arrive_by (typical vs conservative upper range) and strict zero-silent fallbacks', async () => {
   const { server, baseUrl } = await makeFixtureServer();
   try {
-    // 1. arrive_by typical vs conservative P90
+    // 1. arrive_by typical vs conservative (upper forecast travel-time range, high_s)
     const typReply = await handleMcpRequest(
       {
         jsonrpc: '2.0',
@@ -714,6 +645,8 @@ test('get_ski_departure supports arrive_by (typical vs conservative P90), time_o
     assert.equal(typ.arrive_by_recommendation.feasible, true);
     assert.equal(typ.arrive_by_recommendation.target_arrival, '8:30 AM');
     assert.equal(typ.arrive_by_recommendation.confidence_level, 'typical');
+    assert.equal(typeof typ.arrive_by_recommendation.upper_bound_arrival, 'string');
+    assert.equal('p90_arrival' in typ.arrive_by_recommendation, false);
 
     const consReply = await handleMcpRequest(
       {
@@ -730,14 +663,16 @@ test('get_ski_departure supports arrive_by (typical vs conservative P90), time_o
     const cons = assertToolResultContract('get_ski_departure', consReply);
     assert.equal(cons.arrive_by_recommendation.feasible, true);
     assert.equal(cons.arrive_by_recommendation.confidence_level, 'conservative');
+    assert.equal(typeof cons.arrive_by_recommendation.upper_bound_arrival, 'string');
     assert.ok(
       cons.arrive_by_recommendation.leave_by_hour < typ.arrive_by_recommendation.leave_by_hour,
-      'conservative leave_by_hour must leave strictly earlier when P90 spread exceeds 15m',
+      'conservative leave_by_hour must leave strictly earlier when upper range spread exceeds 15m',
     );
     assert.ok(
       cons.arrive_by_recommendation.buffer_min >= 0 && cons.arrive_by_recommendation.buffer_min < 20,
-      `conservative buffer_min must measure slack against P90 arrival (got ${cons.arrive_by_recommendation.buffer_min})`,
+      `conservative buffer_min must measure slack against upper_bound_arrival (got ${cons.arrive_by_recommendation.buffer_min})`,
     );
+    assert.doesNotMatch(cons.arrive_by_recommendation.note, /p90|90%/i);
 
     // 2. Unreachable early arrive_by -> feasible: false with actionable note
     const earlyReply = await handleMcpRequest(
@@ -757,56 +692,7 @@ test('get_ski_departure supports arrive_by (typical vs conservative P90), time_o
     assert.equal(early.arrive_by_recommendation.leave_by_hour, null);
     assert.match(early.arrive_by_recommendation.note, /unreachable/i);
 
-    // 3. time_of_day: afternoon_evening (WB uses wb_ext 12..19, EB merges eb >= 16 + eb_ext 20..21)
-    const wbAftReply = await handleMcpRequest(
-      {
-        jsonrpc: '2.0',
-        id: 4,
-        method: 'tools/call',
-        params: {
-          name: 'get_ski_departure',
-          arguments: { resort: 'breck', date: '2026-12-06', direction: 'wb', time_of_day: 'afternoon_evening' },
-        },
-      },
-      { baseUrl },
-    );
-    const wbAft = assertToolResultContract('get_ski_departure', wbAftReply);
-    assert.deepEqual(wbAft.hourly.map((h) => h.hour), [12, 16, 19]);
-    assert.equal(wbAft.best_hour, 19);
-
-    const ebAftReply = await handleMcpRequest(
-      {
-        jsonrpc: '2.0',
-        id: 5,
-        method: 'tools/call',
-        params: {
-          name: 'get_ski_departure',
-          arguments: { resort: 'breck', date: '2026-12-06', direction: 'eb', time_of_day: 'afternoon_evening' },
-        },
-      },
-      { baseUrl },
-    );
-    const ebAft = assertToolResultContract('get_ski_departure', ebAftReply);
-    assert.deepEqual(ebAft.hourly.map((h) => h.hour), [16, 18, 20, 21]);
-    assert.equal(ebAft.best_hour, 21);
-
-    // 4. time_of_day: all merges wb + wb_ext sorted
-    const wbAllReply = await handleMcpRequest(
-      {
-        jsonrpc: '2.0',
-        id: 6,
-        method: 'tools/call',
-        params: {
-          name: 'get_ski_departure',
-          arguments: { resort: 'breck', date: '2026-12-06', direction: 'wb', time_of_day: 'all' },
-        },
-      },
-      { baseUrl },
-    );
-    const wbAll = assertToolResultContract('get_ski_departure', wbAllReply);
-    assert.deepEqual(wbAll.hourly.map((h) => h.hour), [5, 6, 7, 8, 12, 16, 19]);
-
-    // 5. "today" resolves strictly to local_time date (2026-12-05)
+    // 3. "today" resolves strictly to local_time date (2026-12-05)
     const todayReply = await handleMcpRequest(
       {
         jsonrpc: '2.0',
@@ -926,39 +812,25 @@ test('compare_resorts supports pass filter, sorting, arrive_by, lazy places fetc
     assert.equal(sub.resorts[0].slug, 'loveland'); // highest confidence (88)
     assert.ok(sub.resorts.every((r) => typeof r.arrive_by_leave_clock === 'string'));
     assert.ok(sub.resorts.every((r) => r.short_url.includes('utm_source=mcp')));
+    assert.equal('time_of_day' in sub, false);
+    assert.equal('parking_live_status' in sub.resorts[0], false);
 
-    // 4. Option 1 compare.json merged hour filtering for time_of_day (afternoon_evening WB >= 12, EB >= 16)
-    const cmpWbAft = assertToolResultContract(
+    // 4. Eastbound ski-day comparison across town vs day-only resorts
+    const cmpEb = assertToolResultContract(
       'compare_resorts',
       await handleMcpRequest(
         {
           jsonrpc: '2.0',
           id: 4,
           method: 'tools/call',
-          params: { name: 'compare_resorts', arguments: { direction: 'wb', time_of_day: 'afternoon_evening', pass: 'epic' } },
+          params: { name: 'compare_resorts', arguments: { direction: 'eb', resorts: ['breck', 'eldora'] } },
         },
         { baseUrl },
       ),
     );
-    assert.equal(cmpWbAft.date, '2026-12-05'); // afternoon_evening day 0 has upcoming slots -> stays on day 0
-    assert.ok(cmpWbAft.resorts.every((r) => r.best_hour === 18));
-
-    const cmpEbAft = assertToolResultContract(
-      'compare_resorts',
-      await handleMcpRequest(
-        {
-          jsonrpc: '2.0',
-          id: 5,
-          method: 'tools/call',
-          params: { name: 'compare_resorts', arguments: { direction: 'eb', time_of_day: 'afternoon_evening', resorts: ['breck', 'eldora'] } },
-        },
-        { baseUrl },
-      ),
-    );
-    const breckEb = cmpEbAft.resorts.find((r) => r.slug === 'breck');
-    const eldoraEb = cmpEbAft.resorts.find((r) => r.slug === 'eldora');
-    assert.equal(breckEb.best_hour, 21); // town resort includes 20..21
-    assert.equal(eldoraEb.best_hour, 16); // day area capped at 16
+    assert.equal(cmpEb.direction, 'eb');
+    assert.equal(cmpEb.resort_count, 2);
+    assert.ok(cmpEb.resorts.every((r) => r.best_hour === 14 || r.best_hour === 16));
   } finally {
     server.close();
   }
@@ -974,7 +846,7 @@ test('get_corridor_status reads live.json with HTTP 404 rollout fallback to corr
     );
     const sc = assertToolResultContract('get_corridor_status', res);
     assert.deepEqual(Object.keys(sc.corridors), ['I-70']);
-    assert.deepEqual(sc.parking_vms, {});
+    assert.equal('parking_vms' in sc, false);
     assert.deepEqual(fallbackSrv.requestsSeen, ['/api/v1/live.json', '/api/v1/corridor.json']);
   } finally {
     fallbackSrv.server.close();
@@ -1079,10 +951,6 @@ test('MCP protocol handler returns clean JSON-RPC 2.0 errors, strict parameter v
     assertToolErrorContract(
       await handleMcpRequest({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'get_ski_departure', arguments: { resort: 'breck', arrive_by: 'noonish' } } }, { baseUrl }),
       /^Invalid arrive_by:/,
-    );
-    assertToolErrorContract(
-      await handleMcpRequest({ jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'get_ski_departure', arguments: { resort: 'breck', time_of_day: 'midnight' } } }, { baseUrl }),
-      /^Invalid time_of_day:/,
     );
     assertToolErrorContract(
       await handleMcpRequest({ jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'get_ski_departure', arguments: { resort: 'breck', confidence_level: 'yolo' } } }, { baseUrl }),

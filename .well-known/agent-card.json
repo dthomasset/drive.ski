@@ -1,6 +1,6 @@
 {
   "name": "Drive.Ski Colorado Mountain Corridor Data Feed",
-  "description": "Zero-auth, structured Colorado ski corridor telemetry, ski-day and evening departure windows, arrive-by timing, multi-resort pass comparisons, clean-room VMS parking context, county-filtered NWS winter alerts, and self-graded CDOT radar accuracy receipts.",
+  "description": "Zero-auth, structured Colorado ski corridor telemetry, ski-day departure windows, arrive-by timing, multi-resort pass comparisons, county-filtered NWS winter alerts, and self-graded CDOT radar accuracy receipts.",
   "url": "https://drive.ski",
   "version": "2.1.0",
   "documentationUrl": "https://drive.ski/llms.txt",
@@ -14,21 +14,21 @@
   "skills": [
     {
       "id": "resort-departure-guidance",
-      "name": "Colorado Ski-Day & Evening Departure Timing + Arrive-By",
-      "description": "Compute going-up and going-home departure recommendations, 15-min interpolated arrive-by leave times (typical and conservative P90), P10/P90 hourly curves, strategy options, clean-room parking context, and explicit sensor provenance across 10 Colorado resorts.",
+      "name": "Colorado Ski-Day Departure Timing + Arrive-By",
+      "description": "Compute going-up and going-home departure recommendations, 15-min interpolated arrive-by leave times (typical and conservative upper forecast travel-time range, high_s), hourly travel-time ranges, strategy options, and explicit sensor provenance across 10 Colorado resorts.",
       "tags": ["colorado", "i70", "ski", "traffic", "arrive-by", "nws", "cdot"]
     },
     {
       "id": "multi-resort-comparison",
       "name": "Multi-Resort Pass & Drive-Time Ranking",
-      "description": "Compare and rank door-to-door drive times, delays, confidence, pass access (Epic, Ikon, Independent), and arrive-by leave times across all 10 Colorado resorts in one call.",
+      "description": "Compare and rank door-to-door ski-day drive times, delays, confidence, pass access (Epic, Ikon, Independent), and arrive-by leave times across all 10 Colorado resorts in one call.",
       "tags": ["compare", "epic", "ikon", "independent", "ranking"]
     },
     {
       "id": "corridor-telemetry",
-      "name": "Live CDOT Corridor Status, Controls & Parking VMS",
-      "description": "Read directional CDOT Wavetronix radar speeds, C.R.S. 42-4-106 traction/chain summaries, MEXL status, OpenTMS incidents/closures, CDOT parking VMS notices, and county-scoped NWS winter alerts across I-70, US-6, US-285, US-40, CO-119, CO-72, and US-24.",
-      "tags": ["telemetry", "closures", "chain-law", "parking-vms", "incidents"]
+      "name": "Live CDOT Corridor Status & Controls",
+      "description": "Read directional CDOT Wavetronix radar speeds, C.R.S. 42-4-106 traction/chain summaries, MEXL status, OpenTMS incidents/closures, and county-scoped NWS winter alerts across I-70, US-6, US-285, US-40, CO-119, CO-72, and US-24.",
+      "tags": ["telemetry", "closures", "chain-law", "incidents"]
     },
     {
       "id": "accuracy-receipts",

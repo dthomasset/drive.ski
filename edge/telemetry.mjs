@@ -438,7 +438,7 @@ export function classifyMcpError(reply) {
     [/^Invalid arrive_by\b/i, 400, 'mcp_client_error', 'invalid_arrive_by'],
     [/^Invalid pass\b/i, 400, 'mcp_client_error', 'invalid_pass'],
     [/^Invalid detail\b/i, 400, 'mcp_client_error', 'invalid_detail'],
-    [/^Invalid (?:time_of_day|confidence_level|sort_by|limit|resorts)\b/i, 400, 'mcp_client_error', 'invalid_param'],
+    [/^Invalid (?:confidence_level|sort_by|limit|resorts)\b/i, 400, 'mcp_client_error', 'invalid_param'],
     [/^Unknown tool:/i, 400, 'mcp_client_error', 'unknown_tool'],
     [/^Upstream timeout\b/i, 504, 'mcp_upstream_error', 'upstream_timeout'],
     [/^Upstream HTTP \d+/i, 502, 'mcp_upstream_error', 'upstream_http'],

@@ -16,7 +16,6 @@ import { searchLocalPlaces } from '../js/places_search.js';
 export const VALID_CORRIDORS = ['I-70', 'US-6', 'US-285', 'US-40', 'CO-119', 'CO-72', 'US-24'];
 const VALID_CORRIDOR_SET = new Set(VALID_CORRIDORS);
 export const VALID_PASSES = ['epic', 'ikon', 'independent'];
-export const VALID_TIME_OF_DAY = ['ski_day', 'afternoon_evening', 'all'];
 export const VALID_CONFIDENCE_LEVELS = ['typical', 'conservative'];
 export const VALID_DETAIL_MODES = ['summary', 'full'];
 export const VALID_SORT_BY = ['duration', 'delay', 'confidence'];

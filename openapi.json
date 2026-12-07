@@ -3,7 +3,7 @@
   "info": {
     "title": "Drive.Ski Colorado Mountain Corridor Data API",
     "version": "2.1.0",
-    "description": "Zero-auth, data-only, CDN-cached Colorado ski corridor live telemetry, compact multi-resort comparison matrix, precomputed ski-day and extended-hour departure curves, clean-room CDOT VMS parking context, season pass metadata, county-scoped NWS winter alerts, and self-graded CDOT radar accuracy receipts. Updated every 15 minutes. Hosted MCP v2.1 (protocol 2025-06-18, pure snake_case structuredContent) is available at https://drive.ski/mcp.",
+    "description": "Zero-auth, data-only, CDN-cached Colorado ski corridor live telemetry, compact multi-resort ski-day comparison matrix, precomputed departure curves with forecast travel-time range (low_s to high_s), season pass metadata, county-scoped NWS winter alerts, and self-graded CDOT radar accuracy receipts. Updated every 15 minutes. Hosted MCP v2.1 (protocol 2025-06-18, pure snake_case structuredContent) is available at https://drive.ski/mcp.",
     "contact": {
       "name": "Drive.Ski",
       "url": "https://drive.ski"
@@ -19,7 +19,7 @@
     "/api/v1/index.json": {
       "get": {
         "operationId": "getFeedIndex",
-        "summary": "1-GET master discovery manifest with live corridor statuses, resorts (passes, pass_season, parking_status, data_quality), hub list, and endpoint URLs",
+        "summary": "1-GET master discovery manifest with live corridor statuses, resorts (passes, pass_season, data_quality), hub list, and endpoint URLs",
         "responses": {
           "200": {
             "description": "Master catalog of all Drive.Ski endpoints, resorts, hubs, and live status summaries",
@@ -38,15 +38,15 @@
     "/api/v1/live.json": {
       "get": {
         "operationId": "getLiveCorridors",
-        "summary": "Compact 1-GET live snapshot (<= 14 KB) of all 7 mountain corridors, C.R.S. 42-4-106 traction/chain summaries, MEXL status, active NWS alerts, and CDOT parking VMS notices",
+        "summary": "Compact 1-GET live snapshot (<= 14 KB) of all 7 mountain corridors, C.R.S. 42-4-106 traction/chain summaries, MEXL status, and active NWS alerts",
         "responses": {
           "200": {
-            "description": "Compact live corridor telemetry, operational controls, active alerts, and CDOT VMS parking messages",
+            "description": "Compact live corridor telemetry, operational controls, and active alerts",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["schema_version", "generated_at_utc", "local_time", "timezone", "corridors", "active_alerts", "parking_vms"]
+                  "required": ["schema_version", "generated_at_utc", "local_time", "timezone", "corridors", "active_alerts"]
                 }
               }
             }
@@ -57,10 +57,10 @@
     "/api/v1/compare.json": {
       "get": {
         "operationId": "getCompareMatrix",
-        "summary": "Compact 1-GET multi-resort comparison matrix (<= 160 KB) with pass metadata, hoisted gateway routes, and merged 8-day ski-day + extended-hour tuple grids across all 10 resorts",
+        "summary": "Compact 1-GET multi-resort comparison matrix (<= 160 KB) with pass metadata, hoisted gateway routes, and 8-day ski-day tuple grids across all 10 resorts",
         "responses": {
           "200": {
-            "description": "Option 1 compact tuple-packed 8-day multi-gateway mountain legs (hoisted resorts[slug].routes + merged wb/eb tuple arrays) for all 10 resorts, solvable for any Front Range origin via /api/v1/feeders.json",
+            "description": "Compact tuple-packed 8-day ski-day multi-gateway mountain legs (hoisted resorts[slug].routes + wb/eb tuple arrays) for all 10 resorts, solvable for any Front Range origin via /api/v1/feeders.json",
             "content": {
               "application/json": {
                 "schema": {
@@ -95,7 +95,7 @@
     "/api/v1/resorts/{slug}.json": {
       "get": {
         "operationId": "getResortDepartureFeed",
-        "summary": "1-GET self-contained resort report with pass and clean-room parking context, live corridor status, county-filtered alerts, 6-hub summaries, and 8-day per-gateway ski-day + extended hours (wb_ext, eb_ext)",
+        "summary": "1-GET self-contained resort report with pass affiliations, live corridor status, county-filtered alerts, 6-hub summaries, and 8-day per-gateway ski-day mountain legs",
         "parameters": [
           {
             "name": "slug",
@@ -120,7 +120,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Structured resort metadata, provenance, passes, parking, live status, alerts, hub summaries, hourly curves, and 8-day outlook",
+            "description": "Structured resort metadata, provenance, passes, live status, alerts, hub summaries, hourly curves, and 8-day outlook",
             "content": {
               "application/json": {
                 "schema": {
