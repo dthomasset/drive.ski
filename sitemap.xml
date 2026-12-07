@@ -16,36 +16,6 @@
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://drive.ski/blog/</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.9</priority>
-  </url>
-  <url>
-    <loc>https://drive.ski/blog/launch-day-zero.html</loc>
-    <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://drive.ski/blog/zero-dollar-infrastructure.html</loc>
-    <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://drive.ski/blog/agent-first-synthesized-data.html</loc>
-    <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://drive.ski/blog/antigravity-execution-harness.html</loc>
-    <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://drive.ski/blog/rss.xml</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.6</priority>
-  </url>
-  <url>
     <loc>https://drive.ski/llms.txt</loc>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
