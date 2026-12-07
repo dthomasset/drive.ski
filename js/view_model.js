@@ -12,20 +12,36 @@ import {
   STORM_SPREAD_THRESHOLD_S,
   computeAsymmetricUncertaintyBands,
   computeGoldenWindows,
+  ebCost,
+  formatDecimalClock,
+  formatDurationHuman,
   formatHeroBounds,
+  formatHourParts,
   isVolatileRange,
+  mergeRouteBlocks,
   resolveDefaultActiveHour,
   resolveReliabilityTier,
+  selectAfternoonEveningWindow,
+  selectSkiDayWindow,
+  solveArriveBy,
+  strategyLabel,
+  wbCost,
 } from './uncertainty.js';
 
 export {
   STORM_SPREAD_THRESHOLD_S,
   computeAsymmetricUncertaintyBands,
   computeGoldenWindows,
+  ebCost,
+  formatDecimalClock,
+  formatDurationHuman,
   formatHeroBounds,
+  formatHourParts,
   isVolatileRange,
   resolveDefaultActiveHour,
   resolveReliabilityTier,
+  solveArriveBy,
+  wbCost,
 };
 
 const RAW_HUBS = [
@@ -64,14 +80,6 @@ const DETOUR_NAME_MAP = {
   'US-40 Berthoud': 'Berthoud Pass',
 };
 
-const STRATEGY_LABELS = {
-  first_chair: 'First chair',
-  relaxed_morning: 'Relaxed morning',
-  beat_the_rush: 'Beat the rush',
-  after_last_chair: 'After last chair',
-  apres_dinner_wait: 'Apres dinner wait',
-};
-
 const OUTER_ROAD_SPEED_MPS = 20.1168;
 const OUTER_ROAD_CIRCUITY = 1.28;
 const METERS_TO_MILES = 1 / 1609.344;
@@ -79,22 +87,6 @@ const PLACE_EXACT_KM = 5.5;
 const PLACE_NEAR_KM = 16.0;
 
 export const STALE_FEED_THRESHOLD_S = 1200;
-
-export function formatDurationHuman(seconds) {
-  if (!Number.isFinite(seconds) || seconds <= 0) return '--';
-  const totalMin = Math.max(1, Math.round(seconds / 60));
-  const h = Math.floor(totalMin / 60);
-  const m = totalMin % 60;
-  return h === 0 ? `${m}m` : `${h}h${String(m).padStart(2, '0')}m`;
-}
-
-export function formatHourParts(hour) {
-  if (!Number.isFinite(hour)) return { main: '--:--', ampm: '', short: '--' };
-  const h24 = ((Math.round(hour) % 24) + 24) % 24;
-  const ampm = h24 >= 12 ? 'PM' : 'AM';
-  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-  return { main: `${h12}:00`, ampm, short: `${h12}${h24 >= 12 ? 'p' : 'a'}` };
-}
 
 export function shortRouteLabel(route) {
   if (!route) return '';
@@ -127,13 +119,6 @@ function compactPlaceName(label) {
   if (/Denver Airport/i.test(label)) return 'DIA';
   if (/Colorado Springs/i.test(label)) return 'Colo Springs';
   return String(label).split(' / ')[0].trim();
-}
-
-function parseClockHour(clockStr, fallback) {
-  if (typeof clockStr !== 'string') return fallback;
-  const parts = clockStr.split(':').map(Number);
-  if (parts.length < 2 || !Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) return fallback;
-  return parts[0] + parts[1] / 60;
 }
 
 /**
@@ -270,93 +255,6 @@ export function buildDayOptions(resortFeed) {
   return options;
 }
 
-function wbCost(entry, openHr) {
-  const arrHr = entry.hour + entry.durationS / 3600;
-  const early = Math.max(0, openHr - 1.0 - arrHr);
-  const late = Math.max(0, arrHr - (openHr + 0.5));
-  return entry.durationS + early * 3600 * 0.65 + late * 3600 * 0.45;
-}
-
-function ebCost(entry, closeHr) {
-  const early = Math.max(0, closeHr - 0.5 - entry.hour);
-  const wait = Math.max(0, entry.hour - (closeHr + 0.5));
-  return entry.durationS + early * 3600 * 0.25 + wait * 3600 * 0.40;
-}
-
-function makeOption(key, entry, extra = {}) {
-  const start = formatHourParts(entry.hour);
-  const end = formatHourParts(entry.hour + 1);
-  return {
-    key,
-    label: STRATEGY_LABELS[key] || key,
-    hour: entry.hour,
-    window: `${start.main} ${start.ampm} - ${end.main} ${end.ampm}`,
-    durationHuman: entry.durationHuman,
-    delayMin: entry.delayMin,
-    route: entry.route,
-    savesMin: extra.savesMin ?? null,
-  };
-}
-
-function selectSkiDayWindow(hourly, { dir, liftOpen, liftClose, hasEveningTown, isToday }) {
-  const openHr = parseClockHour(liftOpen, 8.5);
-  const closeHr = parseClockHour(liftClose, 16.0);
-  const upcoming = isToday ? hourly.filter((e) => !e.past) : hourly.slice();
-
-  if (dir === 'wb') {
-    const viable = upcoming.filter((e) => e.hour + e.durationS / 3600 <= closeHr - 2.0);
-    if (viable.length === 0) return { best: null, pastWindow: isToday, options: [] };
-    const openPool = viable.filter((e) => !e.closed);
-    const pool = openPool.length > 0 ? openPool : viable;
-    const best = pool.reduce((a, b) => (wbCost(b, openHr) < wbCost(a, openHr) ? b : a));
-
-    const options = [];
-    const fcPool = pool.filter((e) => e.hour + e.durationS / 3600 <= openHr + 0.25);
-    const fc = fcPool.length > 0 ? fcPool.reduce((a, b) => (wbCost(b, openHr) < wbCost(a, openHr) ? b : a)) : null;
-    if (fc) options.push(makeOption('first_chair', fc));
-    const latePool = pool.filter((e) => e.hour >= 8);
-    if (latePool.length > 0) {
-      const lm = latePool.reduce((a, b) => (b.durationS < a.durationS ? b : a));
-      if (!fc || lm.hour !== fc.hour) options.push(makeOption('relaxed_morning', lm));
-    }
-    return { best, pastWindow: false, options };
-  }
-
-  const maxPrimaryHr = hasEveningTown ? 17 : 16;
-  let primary = upcoming.filter((e) => e.hour >= 13 && e.hour <= maxPrimaryHr);
-  if (primary.length === 0 && isToday && hasEveningTown) {
-    primary = upcoming.filter((e) => e.hour === 18 || e.hour === 19);
-  }
-  if (primary.length === 0) return { best: null, pastWindow: isToday, options: [] };
-
-  const openPrimary = primary.filter((e) => !e.closed);
-  const pool = openPrimary.length > 0 ? openPrimary : primary;
-  const best = pool.reduce((a, b) => (ebCost(b, closeHr) < ebCost(a, closeHr) ? b : a));
-
-  const options = [];
-  const closeSlotHr = Math.min(16, Math.max(15, Math.floor(closeHr)));
-  const afterClose = pool.find((e) => e.hour === closeSlotHr) || null;
-  if (afterClose) options.push(makeOption('after_last_chair', afterClose));
-
-  const early = pool.filter((e) => e.hour === 13 || e.hour === 14);
-  if (early.length > 0) {
-    const beat = early.reduce((a, b) => (b.durationS < a.durationS ? b : a));
-    if (!afterClose || afterClose.durationS - beat.durationS >= 900) {
-      options.push(makeOption('beat_the_rush', beat));
-    }
-  }
-  if (hasEveningTown && afterClose) {
-    const apresPool = upcoming.filter((e) => (e.hour === 18 || e.hour === 19) && !e.closed);
-    if (apresPool.length > 0) {
-      const apres = apresPool.reduce((a, b) => (b.durationS < a.durationS ? b : a));
-      if (afterClose.durationS - apres.durationS >= 1200) {
-        options.push(makeOption('apres_dinner_wait', apres, { savesMin: Math.round((afterClose.durationS - apres.durationS) / 60) }));
-      }
-    }
-  }
-  return { best, pastWindow: false, options };
-}
-
 function normalizeAttr(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const pick = (a, b) => (Number.isFinite(Number(a ?? b)) ? Math.max(0, Number(a ?? b)) : 0);
@@ -413,11 +311,47 @@ function resolveTodayNowHour(routeDay, hourly, localTime) {
   return hourly.some((e) => e.past) ? (hourly.find((e) => !e.past)?.hour ?? null) : null;
 }
 
-function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta, localTime = '') {
-  const dirRoutes = routeDay?.[dir];
-  if (!dirRoutes || !feederMap) return null;
+export function solveRouteSlotsForWindow(
+  routeDay,
+  dir,
+  feederMap,
+  resortMeta,
+  localTime = '',
+  timeOfDay = 'ski_day',
+) {
+  if (!routeDay || !feederMap) return null;
+  let dirRoutes;
+  if (timeOfDay === 'afternoon_evening') {
+    dirRoutes =
+      dir === 'wb'
+        ? mergeRouteBlocks(null, routeDay.wb_ext)
+        : mergeRouteBlocks(routeDay.eb, routeDay.eb_ext, 16);
+  } else if (timeOfDay === 'all') {
+    dirRoutes = mergeRouteBlocks(routeDay[dir], routeDay[`${dir}_ext`]);
+  } else {
+    dirRoutes = routeDay[dir];
+  }
+  if (!dirRoutes || Object.keys(dirRoutes).length === 0) {
+    if (timeOfDay === 'afternoon_evening') {
+      return {
+        verdict: 'WINDOW_PASSED',
+        pastWindow: true,
+        bestHour: null,
+        recommendedRoute: '',
+        recommendedRouteShort: '',
+        altRoute: null,
+        altDeltaMin: null,
+        confidencePct: 50,
+        reason: 'No afternoon/evening hours published for this resort and direction.',
+        strategyOptions: [],
+        hourly: [],
+        hasObservedActuals: false,
+        adaptiveMode: 'osrm_multi_gateway',
+      };
+    }
+    return null;
+  }
   const gwIds = Object.keys(dirRoutes);
-  if (gwIds.length === 0) return null;
 
   const byHour = new Map();
   for (const gwId of gwIds) {
@@ -542,13 +476,30 @@ function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta, localTime =
   });
 
   const isToday = routeDay.horizon_days === 0;
-  const { best, pastWindow, options } = selectSkiDayWindow(hourly, {
-    dir,
-    liftOpen: resortMeta.lift_open,
-    liftClose: resortMeta.lift_close,
-    hasEveningTown: Boolean(resortMeta.has_evening_town),
-    isToday,
-  });
+  let windowRes;
+  if (timeOfDay === 'afternoon_evening') {
+    windowRes = selectAfternoonEveningWindow(hourly, {
+      dir,
+      hasEveningTown: Boolean(resortMeta.has_evening_town),
+      isToday,
+    });
+  } else {
+    windowRes = selectSkiDayWindow(hourly, {
+      dir,
+      liftOpen: resortMeta.lift_open,
+      liftClose: resortMeta.lift_close,
+      hasEveningTown: Boolean(resortMeta.has_evening_town),
+      isToday,
+    });
+    if (timeOfDay === 'all' && !windowRes.best) {
+      windowRes = selectAfternoonEveningWindow(hourly, {
+        dir,
+        hasEveningTown: Boolean(resortMeta.has_evening_town),
+        isToday,
+      });
+    }
+  }
+  const { best, pastWindow, options } = windowRes;
 
   const nowHour = isToday ? resolveTodayNowHour(routeDay, hourly, localTime) : null;
   let verdict = 'GO';
@@ -656,7 +607,7 @@ function solveFallbackFromHubSummary(resortFeed, dayMeta, dir, hubId) {
     reason: summary?.reason || '',
     strategyOptions: Object.entries(summary?.strategy_options || {}).map(([key, val]) => ({
       key,
-      label: STRATEGY_LABELS[key] || key.replace(/_/g, ' '),
+      label: strategyLabel(key),
       hour: val.hour,
       window: val.window,
       durationHuman: val.duration_human || formatDurationHuman(val.duration_s),
@@ -670,19 +621,26 @@ function solveFallbackFromHubSummary(resortFeed, dayMeta, dir, hubId) {
   };
 }
 
-export function resolveDefaultDate(resortFeed, dir = 'wb', geohash = DEFAULT_HUB_GEOHASH, feeders = null) {
+export function resolveDefaultDate(
+  resortFeed,
+  dir = 'wb',
+  geohash = DEFAULT_HUB_GEOHASH,
+  feeders = null,
+  timeOfDay = 'ski_day',
+) {
   const days = buildDayOptions(resortFeed);
   if (days.length === 0) return null;
   const origin = resolveOriginZone(geohash, feeders);
 
   if (feeders && Array.isArray(resortFeed?.route_days) && resortFeed.route_days[0]) {
     const fMap = interpFeeders(feeders, origin.lat, origin.lon);
-    const solved = solveAdaptiveRouteDay(
+    const solved = solveRouteSlotsForWindow(
       resortFeed.route_days[0],
       dir,
       fMap,
       resortFeed.resort,
       resortFeed.local_time || '',
+      timeOfDay,
     );
     if (solved?.pastWindow && days[1]) return days[1].date;
     return days[0].date;
@@ -784,13 +742,20 @@ function pickAlertSummary(resortFeed, dir, isToday) {
   return { headline: '', tone: 'none' };
 }
 
-export function buildTripViewModel({ resortFeed, feeders = null, geohash = DEFAULT_HUB_GEOHASH, dir = 'wb', dateIso = null }) {
+export function buildTripViewModel({
+  resortFeed,
+  feeders = null,
+  geohash = DEFAULT_HUB_GEOHASH,
+  dir = 'wb',
+  dateIso = null,
+  timeOfDay = 'ski_day',
+}) {
   if (!resortFeed?.resort) return null;
   const origin = resolveOriginZone(geohash, feeders);
   const dayOptions = buildDayOptions(resortFeed);
   const resolvedDate =
     (dateIso && dayOptions.some((d) => d.date === dateIso) ? dateIso : null) ||
-    resolveDefaultDate(resortFeed, dir, geohash, feeders) ||
+    resolveDefaultDate(resortFeed, dir, geohash, feeders, timeOfDay) ||
     dayOptions[0]?.date;
 
   const dayMeta = dayOptions.find((d) => d.date === resolvedDate) || dayOptions[0];
@@ -800,7 +765,7 @@ export function buildTripViewModel({ resortFeed, feeders = null, geohash = DEFAU
 
   const solved =
     (routeDay && feederMap
-      ? solveAdaptiveRouteDay(routeDay, dir, feederMap, resortFeed.resort, resortFeed.local_time || '')
+      ? solveRouteSlotsForWindow(routeDay, dir, feederMap, resortFeed.resort, resortFeed.local_time || '', timeOfDay)
       : null) ||
     solveFallbackFromHubSummary(resortFeed, dayMeta, dir, origin.hubId);
 
@@ -837,6 +802,9 @@ export function buildTripViewModel({ resortFeed, feeders = null, geohash = DEFAU
       liftOpen: resortFeed.resort.lift_open || '',
       liftClose: resortFeed.resort.lift_close || '',
       hasEveningTown: Boolean(resortFeed.resort.has_evening_town),
+      passes: Array.isArray(resortFeed.resort.passes) ? resortFeed.resort.passes : [],
+      passSeason: resortFeed.resort.pass_season || resortFeed.pass_season || null,
+      parking: resortFeed.resort.parking ?? resortFeed.parking ?? null,
     },
     date: dayMeta,
     dayOptions,

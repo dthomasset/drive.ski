@@ -23,9 +23,9 @@
   <meta name="twitter:description" content="Zero-auth, CDN-cached Colorado ski corridor telemetry, hosted MCP server, OpenAPI 3.1, llms.txt, and A2A Agent Card for AI agents and developers." />
   <meta name="twitter:image" content="https://drive.ski/icons/og-card.png" />
   <meta name="twitter:image:alt" content="drive.ski corridor departure wave card showing an early morning clear window before the peak rush, powered by CDOT Wavetronix radar and NOAA/NWS forecasts." />
-  <link rel="icon" type="image/svg+xml" href="icons/icon.svg?v=24" />
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=24" />
-  <link rel="stylesheet" href="styles/app.css?v=24" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg?v=25" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=25" />
+  <link rel="stylesheet" href="styles/app.css?v=25" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -189,7 +189,7 @@
         </p>
         <pre class="ds-pre">curl -fsSL https://drive.ski/SKILL.md -o ~/.agents/skills/drive-ski/SKILL.md</pre>
         <p>
-          Or connect directly to our hosted Streamable HTTP MCP endpoint at <span class="ds-code">https://drive.ski/mcp</span> (zero auth, zero local install), or run the zero-dependency Node 18+ stdio server (<span class="ds-code">mcp/server.mjs</span>) exposing four tools: <span class="ds-code">get_ski_departure</span>, <span class="ds-code">get_corridor_status</span>, <span class="ds-code">list_resorts</span>, and <span class="ds-code">get_accuracy_receipts</span>:
+          Or connect directly to our hosted Streamable HTTP MCP v2.1 endpoint at <span class="ds-code">https://drive.ski/mcp</span> (protocol <span class="ds-code">2025-06-18</span>, zero auth, zero local install), or run the zero-dependency Node 18+ stdio server (<span class="ds-code">mcp/server.mjs</span>) exposing five tools with pure <span class="ds-code">snake_case</span> <span class="ds-code">outputSchema</span> parity: <span class="ds-code">get_ski_departure</span>, <span class="ds-code">compare_resorts</span>, <span class="ds-code">get_corridor_status</span>, <span class="ds-code">list_resorts</span>, and <span class="ds-code">get_accuracy_receipts</span>:
         </p>
         <pre class="ds-pre">{
   "mcpServers": {
@@ -206,7 +206,9 @@
       <section class="ds-doc-sec">
         <h2>Core JSON feeds (updated every 15 minutes)</h2>
         <ul class="ds-doc-list">
-          <li><strong>Per-resort 1-GET report:</strong> <a href="api/v1/resorts/breck.json" class="ds-link">/api/v1/resorts/{slug}.json</a> (<span class="ds-code">breck</span>, <span class="ds-code">keystone</span>, <span class="ds-code">copper</span>, <span class="ds-code">vail</span>, <span class="ds-code">bc</span>, <span class="ds-code">abasin</span>, <span class="ds-code">loveland</span>, <span class="ds-code">wp</span>, <span class="ds-code">eldora</span>, <span class="ds-code">steamboat</span>). Includes live CDOT speeds, county-filtered NWS winter alerts, 6-hub summaries, strategy options, and per-gateway 8-day mountain legs (<span class="ds-code">route_days</span>).</li>
+          <li><strong>Live corridor snapshot:</strong> <a href="api/v1/live.json" class="ds-link">/api/v1/live.json</a> (&lt;= 14 KB). Compact live speeds, C.R.S. 42-4-106 traction/chain summaries, MEXL status, active NWS alerts, and CDOT parking VMS notices across all 7 corridors.</li>
+          <li><strong>Multi-resort comparison matrix:</strong> <a href="api/v1/compare.json" class="ds-link">/api/v1/compare.json</a> (&lt;= 160 KB). All 10 resorts x 8 days with pass affiliations, hoisted gateway routes, and merged ski-day plus extended-hour tuple grids solvable for any Front Range origin.</li>
+          <li><strong>Per-resort 1-GET report:</strong> <a href="api/v1/resorts/breck.json" class="ds-link">/api/v1/resorts/{slug}.json</a> (<span class="ds-code">breck</span>, <span class="ds-code">keystone</span>, <span class="ds-code">copper</span>, <span class="ds-code">vail</span>, <span class="ds-code">bc</span>, <span class="ds-code">abasin</span>, <span class="ds-code">loveland</span>, <span class="ds-code">wp</span>, <span class="ds-code">eldora</span>, <span class="ds-code">steamboat</span>). Includes passes, clean-room parking context, live CDOT speeds, county-filtered NWS winter alerts, 6-hub summaries, strategy options, and per-gateway 8-day mountain legs (<span class="ds-code">route_days</span> with <span class="ds-code">wb_ext</span> / <span class="ds-code">eb_ext</span>).</li>
           <li><strong>Front Range feeder table:</strong> <a href="api/v1/feeders.json" class="ds-link">/api/v1/feeders.json</a> (41 KB). Offline OSRM road times from 960 Front Range nodes to all 6 canyon mouths for custom location solving.</li>
           <li><strong>Colorado places &amp; ZIP lookup:</strong> <a href="api/v1/places.json" class="ds-link">/api/v1/places.json</a> (21 KB). Public-domain US Census Colorado cities, towns, areas, and ZIP codes mapped to 6-character geohashes.</li>
           <li><strong>Full corridor snapshot:</strong> <a href="api/v1/corridor.json" class="ds-link">/api/v1/corridor.json</a>. All 7 corridors and 8-day hourly corridor curves in one file.</li>
@@ -218,7 +220,7 @@
         <h2>Quick start (1-GET)</h2>
         <pre class="ds-pre">curl -s https://drive.ski/api/v1/resorts/breck.json | jq '.summaries.tomorrow.wb[] | select(.hub=="boulder") | {verdict, best_window, best_duration_human, recommended_route, confidence_pct}'</pre>
         <p class="ds-callout">
-          For human handoff, link users directly to an anonymous short URL such as <span class="ds-code">https://drive.ski/?breck/wb/9xj5ss</span> (destination / direction / 6-char geohash).
+          For human handoff, link users directly to an anonymous short URL such as <span class="ds-code">https://drive.ski/?to=breck&amp;dir=wb&amp;at=9xj5ss</span> (destination, direction, and 6-char geohash; never embed street addresses).
         </p>
       </section>
 
@@ -226,7 +228,8 @@
         <h2>Honesty guardrails for agents</h2>
         <ul class="ds-doc-list">
           <li><strong>Read <span class="ds-code">resort.data_provenance.caveat</span>:</strong> Covered secondary canyons expose <span class="ds-code">public_telemetry_sources</span> (<span class="ds-code">live_cam_cv</span>, <span class="ds-code">transit_probe</span>, <span class="ds-code">plow_probe</span>). Whenever <span class="ds-code">data_quality</span> is <span class="ds-code">medium</span>, <span class="ds-code">partial</span>, or <span class="ds-code">low_unmeasured</span>, surface the caveat verbatim; when <span class="ds-code">low_unmeasured</span>, state explicitly that live sensors and historical traffic counters are absent and times reflect free-flow baselines plus active alerts/closures.</li>
-          <li><strong>Respect <span class="ds-code">verdict: "WINDOW_PASSED"</span>:</strong> When today's ski window has passed, read <span class="ds-code">summaries.tomorrow</span> instead of suggesting past hours.</li>
+          <li><strong>Use <span class="ds-code">time_of_day</span> and <span class="ds-code">arrive_by</span> intentionally:</strong> Pass <span class="ds-code">time_of_day</span> (<span class="ds-code">ski_day</span> default, <span class="ds-code">afternoon_evening</span> for Friday/evening arrivals and late returns, or <span class="ds-code">all</span>) and <span class="ds-code">arrive_by</span> (with <span class="ds-code">confidence_level: "typical"</span> or <span class="ds-code">"conservative"</span> P90) instead of guessing evening or deadline departures from morning curves.</li>
+          <li><strong>Respect <span class="ds-code">verdict: "WINDOW_PASSED"</span>:</strong> When today's ski window has passed, read <span class="ds-code">summaries.tomorrow</span> or switch to <span class="ds-code">time_of_day: "afternoon_evening"</span> instead of suggesting past hours.</li>
           <li><strong>Respect <span class="ds-code">has_evening_town: false</span>:</strong> Day-only areas (<span class="ds-code">eldora</span>, <span class="ds-code">abasin</span>, <span class="ds-code">loveland</span>) close at 4:00 PM with no evening village; never suggest waiting until evening there.</li>
           <li><strong>Safety verification:</strong> Always remind drivers to verify live road closures and traction laws before departing.</li>
         </ul>
@@ -241,7 +244,7 @@
     </main>
   </div>
   <script type="module">
-    import { analytics } from './js/analytics.js?v=24';
+    import { analytics } from './js/analytics.js?v=25';
 
     analytics.track('page_viewed', { page_kind: 'agents' });
   </script>

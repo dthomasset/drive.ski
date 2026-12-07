@@ -6,6 +6,7 @@ import {
   MAX_BEACON_BYTES,
   classifyAgentFamily,
   classifyMcpError,
+  isCanonicalApiPath,
   parseCoarseClientUa,
 } from '../edge/telemetry.mjs';
 import { createEdgeHandler } from '../edge/worker.mjs';
@@ -292,7 +293,7 @@ test('MCP endpoint logs agent_mcp_call once with zero internal subrequest double
   await ctx.flush();
 
   assert.equal(resp.status, 200);
-  assert.equal(resp.headers.get('Access-Control-Expose-Headers'), 'Mcp-Session-Id');
+  assert.equal(resp.headers.get('Access-Control-Expose-Headers'), 'Mcp-Session-Id, MCP-Protocol-Version');
   assert.deepEqual(internalHeadersSeen, ['sec-123']);
   // Exactly ONE row logged (agent_mcp_call), zero duplicate agent_api_fetch rows!
   assert.equal(db.inserted.length, 1);
@@ -422,4 +423,185 @@ test('normalizeResortSlug handles spaced names cleanly and MCP error classifier 
   assert.equal(JSON.parse(db.inserted[1].props_json).error_kind, 'mcp_upstream_error');
   assert.equal(JSON.parse(db.inserted[1].props_json).error_name, 'upstream_http');
   assert.equal(JSON.parse(db.inserted[1].props_json).resort, 'wp');
+});
+
+test('edge worker v2.1 MCP protocol header, new validation error classes, canonical paths, and compare_resorts telemetry', async () => {
+  assert.equal(isCanonicalApiPath('/api/v1/live.json'), true);
+  assert.equal(isCanonicalApiPath('/api/v1/compare.json'), true);
+
+  assert.deepEqual(classifyMcpError({ result: { isError: true, content: [{ text: 'Unknown corridor. Valid corridors: I-70' }] } }), {
+    httpStatus: 400,
+    errorKind: 'mcp_client_error',
+    errorName: 'invalid_corridor',
+  });
+  assert.deepEqual(classifyMcpError({ result: { isError: true, content: [{ text: 'Invalid arrive_by: expected HH:MM' }] } }), {
+    httpStatus: 400,
+    errorKind: 'mcp_client_error',
+    errorName: 'invalid_arrive_by',
+  });
+  assert.deepEqual(classifyMcpError({ result: { isError: true, content: [{ text: 'Invalid pass: expected one of epic, ikon, independent.' }] } }), {
+    httpStatus: 400,
+    errorKind: 'mcp_client_error',
+    errorName: 'invalid_pass',
+  });
+  assert.deepEqual(classifyMcpError({ result: { isError: true, content: [{ text: 'Invalid detail: expected one of summary, full.' }] } }), {
+    httpStatus: 400,
+    errorKind: 'mcp_client_error',
+    errorName: 'invalid_detail',
+  });
+  assert.deepEqual(classifyMcpError({ result: { isError: true, content: [{ text: 'Invalid time_of_day: expected one of ski_day, afternoon_evening, all.' }] } }), {
+    httpStatus: 400,
+    errorKind: 'mcp_client_error',
+    errorName: 'invalid_param',
+  });
+  assert.deepEqual(classifyMcpError({ result: { isError: true, content: [{ text: 'Invalid confidence_level: expected one of typical, conservative.' }] } }), {
+    httpStatus: 400,
+    errorKind: 'mcp_client_error',
+    errorName: 'invalid_param',
+  });
+  assert.deepEqual(classifyMcpError({ result: { isError: true, content: [{ text: 'Invalid sort_by: expected one of duration, delay, confidence.' }] } }), {
+    httpStatus: 400,
+    errorKind: 'mcp_client_error',
+    errorName: 'invalid_param',
+  });
+  assert.deepEqual(classifyMcpError({ result: { isError: true, content: [{ text: 'Unable to build resort comparison from compare feed.' }] } }), {
+    httpStatus: 500,
+    errorKind: 'mcp_server_error',
+    errorName: 'model_unavailable',
+  });
+  assert.deepEqual(classifyMcpError({ result: { isError: true, content: [{ text: 'Unable to interpolate Front Range feeder grid.' }] } }), {
+    httpStatus: 500,
+    errorKind: 'mcp_server_error',
+    errorName: 'model_unavailable',
+  });
+
+  const fixtures = {
+    '/api/v1/compare.json': {
+      schema_version: '2.1',
+      generated_at_utc: '2026-12-06T14:00:00Z',
+      local_time: '2026-12-06 07:00 MST',
+      pass_season: '2026-27',
+      valid_dates: ['2026-12-06', '2026-12-07'],
+      resorts: {
+        breck: {
+          slug: 'breck',
+          name: 'Breckenridge',
+          passes: ['epic'],
+          has_evening_town: true,
+          lift_open: '08:55',
+          lift_close: '16:00',
+          data_quality: 'high',
+          caveat: '',
+          routes: { g_i70_morrison: 'I-70 Floyd Hill' },
+        },
+      },
+      days: [
+        {
+          date: '2026-12-06',
+          day_label: 'Sun Dec 06',
+          day_kind: 'weekend',
+          horizon_days: 0,
+          is_holiday: false,
+          resorts: {
+            breck: {
+              wb: { g_i70_morrison: [[8, 5400, 5000, 5900, 14, 0, 84, 0]] },
+            },
+          },
+        },
+        {
+          date: '2026-12-07',
+          day_label: 'Mon Dec 07',
+          day_kind: 'weekday',
+          horizon_days: 1,
+          is_holiday: false,
+          resorts: {
+            breck: {
+              wb: { g_i70_morrison: [[7, 4800, 4500, 5200, 8, 0, 86, 0]] },
+            },
+          },
+        },
+      ],
+    },
+    '/api/v1/feeders.json': {
+      schema_version: '2.0',
+      bounds: { lat_min: 39.5, lat_max: 40.1, lon_min: -105.3, lon_max: -104.8, step_deg: 0.6, rows: 2, cols: 2 },
+      gateways: [{ id: 'g_i70_morrison', short: 'I-70 Floyd Hill' }],
+      places: [{ id: 'boulder', label: 'Boulder', lat: 40.015, lon: -105.2705 }],
+      dur_min: [20, 22, 30, 20],
+      dist_km: [24, 26, 34, 24],
+    },
+  };
+
+  const db = makeFakeD1();
+  const ctx = makeFakeCtx();
+  const worker = createEdgeHandler({
+    fetchImpl: async (u) => {
+      const pathname = new URL(typeof u === 'string' ? u : u.url).pathname;
+      const body = fixtures[pathname];
+      return body ? new Response(JSON.stringify(body), { status: 200 }) : new Response('Not Found', { status: 404 });
+    },
+    nowFn: () => Date.parse('2026-12-06T14:00:00Z'),
+  });
+
+  // 1. Initialize echoes negotiated MCP-Protocol-Version
+  const initResp = await worker.fetch(
+    attachCf(new Request('https://drive.ski/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': 'Claude-Desktop/2.0' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }),
+    })),
+    { ANALYTICS_DB: db },
+    ctx,
+  );
+  assert.equal(initResp.status, 200);
+  assert.equal(initResp.headers.get('MCP-Protocol-Version'), '2025-06-18');
+
+  // 2. compare_resorts logs anonymized origin_hub_id, origin_zone, and target_date (resolved from "tomorrow")
+  const cmpResp = await worker.fetch(
+    attachCf(new Request('https://drive.ski/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': 'Cursor/0.50', 'MCP-Protocol-Version': '2025-06-18' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'compare_resorts', arguments: { origin: 'Boulder', date: 'tomorrow', pass: 'epic' } },
+      }),
+    })),
+    { ANALYTICS_DB: db },
+    ctx,
+  );
+  assert.equal(cmpResp.status, 200);
+  assert.equal(cmpResp.headers.get('MCP-Protocol-Version'), '2025-06-18');
+
+  // 3. Invalid corridor logs http_status 400 mcp_client_error / invalid_corridor (HTTP transport still 200)
+  const badCorrResp = await worker.fetch(
+    attachCf(new Request('https://drive.ski/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': 'Cursor/0.50' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'get_corridor_status', arguments: { corridor: 'I-99' } },
+      }),
+    })),
+    { ANALYTICS_DB: db },
+    ctx,
+  );
+  assert.equal(badCorrResp.status, 200);
+  await ctx.flush();
+
+  const cmpRow = db.inserted.find((r) => r.tool_name === 'compare_resorts');
+  assert.ok(cmpRow);
+  const cmpProps = JSON.parse(cmpRow.props_json);
+  assert.equal(cmpProps.origin_hub_id, 'boulder');
+  assert.equal(cmpProps.origin_zone, '9xj5');
+  assert.equal(cmpProps.target_date, '2026-12-07');
+
+  const errRow = db.inserted.find((r) => r.tool_name === 'get_corridor_status');
+  assert.equal(errRow.http_status, 400);
+  const errProps = JSON.parse(errRow.props_json);
+  assert.equal(errProps.error_kind, 'mcp_client_error');
+  assert.equal(errProps.error_name, 'invalid_corridor');
 });

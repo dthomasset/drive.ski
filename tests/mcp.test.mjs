@@ -10,26 +10,242 @@ import worker from '../mcp/worker.mjs';
 import {
   MAX_MCP_BATCH,
   MAX_MCP_BYTES,
+  TOOL_DEFINITIONS,
   handleMcpRequest,
+  resolveMcpArriveBy,
+  resolveMcpDate,
+  resolveMcpDirection,
   resolveMcpResortSlug,
 } from '../mcp/tools.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MANIFEST = JSON.parse(fs.readFileSync(path.join(ROOT, 'mcp', 'manifest.json'), 'utf8'));
+const TOOL_SCHEMA_BY_NAME = Object.fromEntries(MANIFEST.tools.map((t) => [t.name, t.outputSchema]));
+const TEXT_ENCODER = new TextEncoder();
 
-function makeFixtureServer() {
+function byteLen(obj) {
+  return TEXT_ENCODER.encode(typeof obj === 'string' ? obj : JSON.stringify(obj)).byteLength;
+}
+
+/**
+ * Lightweight recursive JSON Schema validator for 1-to-1 outputSchema parity.
+ */
+function validateJsonSchema(schema, value, p = '$') {
+  assert.ok(schema && typeof schema === 'object', `${p}: missing schema`);
+
+  if (schema.type !== undefined) {
+    const allowed = Array.isArray(schema.type) ? schema.type : [schema.type];
+    const matches = allowed.some((t) => {
+      if (t === 'null') return value === null;
+      if (t === 'array') return Array.isArray(value);
+      if (t === 'object') return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+      if (t === 'integer') return typeof value === 'number' && Number.isInteger(value);
+      if (t === 'number') return typeof value === 'number' && Number.isFinite(value);
+      if (t === 'string') return typeof value === 'string';
+      if (t === 'boolean') return typeof value === 'boolean';
+      return false;
+    });
+    assert.ok(matches, `${p}: expected type ${allowed.join('|')}, got ${value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value} (${JSON.stringify(value)})`);
+  }
+
+  if (schema.enum !== undefined) {
+    assert.ok(schema.enum.includes(value), `${p}: value ${JSON.stringify(value)} not in enum ${JSON.stringify(schema.enum)}`);
+  }
+
+  if (typeof value === 'number') {
+    if (schema.minimum !== undefined) assert.ok(value >= schema.minimum, `${p}: ${value} < minimum ${schema.minimum}`);
+    if (schema.maximum !== undefined) assert.ok(value <= schema.maximum, `${p}: ${value} > maximum ${schema.maximum}`);
+  }
+
+  if (Array.isArray(value) && schema.items) {
+    for (let i = 0; i < value.length; i += 1) {
+      validateJsonSchema(schema.items, value[i], `${p}[${i}]`);
+    }
+  }
+
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const props = schema.properties || {};
+    if (Array.isArray(schema.required)) {
+      for (const reqKey of schema.required) {
+        assert.ok(Object.prototype.hasOwnProperty.call(value, reqKey), `${p}: missing required key "${reqKey}"`);
+      }
+    }
+    for (const [k, v] of Object.entries(value)) {
+      if (Object.prototype.hasOwnProperty.call(props, k)) {
+        validateJsonSchema(props[k], v, `${p}.${k}`);
+      } else if (schema.additionalProperties === false) {
+        assert.fail(`${p}: unexpected additional property "${k}"`);
+      } else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
+        validateJsonSchema(schema.additionalProperties, v, `${p}.${k}`);
+      }
+    }
+  }
+}
+
+const CORRIDOR_KEY_RE = /^(I|US|CO)-\d+$/;
+
+function assertPureSnakeCase(val, p = '$') {
+  if (Array.isArray(val)) {
+    val.forEach((v, i) => assertPureSnakeCase(v, `${p}[${i}]`));
+    return;
+  }
+  if (val && typeof val === 'object') {
+    for (const [k, v] of Object.entries(val)) {
+      if (!CORRIDOR_KEY_RE.test(k)) {
+        assert.match(k, /^[a-z0-9_]+$/, `${p}.${k}: key must be pure snake_case`);
+      }
+      assertPureSnakeCase(v, `${p}.${k}`);
+    }
+  }
+}
+
+function assertToolResultContract(toolName, rpcReply) {
+  assert.equal(rpcReply.result.isError, false, `${toolName}: unexpected isError: ${rpcReply.result?.content?.[0]?.text}`);
+  assert.ok(rpcReply.result.structuredContent, `${toolName}: missing structuredContent`);
+  const text = rpcReply.result.content[0].text;
+  const minified = JSON.stringify(rpcReply.result.structuredContent);
+  assert.equal(text, minified, `${toolName}: content[0].text must be minified JSON matching structuredContent`);
+  assertPureSnakeCase(rpcReply.result.structuredContent);
+  validateJsonSchema(TOOL_SCHEMA_BY_NAME[toolName], rpcReply.result.structuredContent, toolName);
+  return rpcReply.result.structuredContent;
+}
+
+function assertToolErrorContract(rpcReply, pattern) {
+  assert.equal(rpcReply.result.isError, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(rpcReply.result, 'structuredContent'), false, 'isError: true must omit structuredContent');
+  assert.match(rpcReply.result.content[0].text, pattern);
+}
+
+function buildCompareFixture() {
+  const specs = [
+    { slug: 'breck', name: 'Breckenridge', short: 'Breck', cid: 'I-70', passes: ['epic'], town: true, open: '08:55', close: '16:00', q: 'high', cav: '', baseS: 5100, d: 18, cf: 84, park: 'NO_VMS_ALERT', st: 'SLOW' },
+    { slug: 'keystone', name: 'Keystone', short: 'Keystone', cid: 'I-70', passes: ['epic'], town: true, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 4500, d: 12, cf: 86, park: 'NO_VMS_ALERT', st: 'SLOW' },
+    { slug: 'vail', name: 'Vail', short: 'Vail', cid: 'I-70', passes: ['epic'], town: true, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 6100, d: 22, cf: 83, park: 'FULL_VMS', st: 'SLOW' },
+    { slug: 'bc', name: 'Beaver Creek', short: 'Beaver Creek', cid: 'I-70', passes: ['epic'], town: true, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 6600, d: 24, cf: 81, park: 'NO_VMS_ALERT', st: 'SLOW' },
+    { slug: 'copper', name: 'Copper Mountain', short: 'Copper', cid: 'I-70', passes: ['ikon'], town: true, open: '09:00', close: '16:00', q: 'high', cav: '', baseS: 4650, d: 14, cf: 85, park: 'NO_VMS_ALERT', st: 'SLOW' },
+    { slug: 'abasin', name: 'Arapahoe Basin', short: 'A-Basin', cid: 'US-6', passes: ['ikon'], town: false, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 4200, d: 10, cf: 82, park: 'SHUNT_ACTIVE', st: 'SLOW' },
+    { slug: 'wp', name: 'Winter Park', short: 'Winter Park', cid: 'US-40', passes: ['ikon'], town: true, open: '09:00', close: '16:00', q: 'high', cav: '', baseS: 4300, d: 8, cf: 80, park: 'NO_VMS_ALERT', st: 'FLOWING' },
+    { slug: 'eldora', name: 'Eldora', short: 'Eldora', cid: 'CO-119', passes: ['ikon'], town: false, open: '09:00', close: '16:00', q: 'medium', cav: 'Secondary canyon estimated from cam CV and transit probes.', baseS: 2700, d: 4, cf: 68, park: 'NO_VMS_ALERT', st: 'FLOWING' },
+    { slug: 'steamboat', name: 'Steamboat', short: 'Steamboat', cid: 'US-40', passes: ['ikon'], town: true, open: '08:30', close: '16:00', q: 'high', cav: '', baseS: 9600, d: 6, cf: 78, park: 'NO_VMS_ALERT', st: 'FLOWING' },
+    { slug: 'loveland', name: 'Loveland', short: 'Loveland', cid: 'I-70', passes: ['independent'], town: false, open: '09:00', close: '16:00', q: 'high', cav: '', baseS: 3400, d: 6, cf: 88, park: 'NO_VMS_ALERT', st: 'FLOWING' },
+  ];
+  const resorts = {};
+  const day0Resorts = {};
+  const day1Resorts = {};
+  for (const s of specs) {
+    resorts[s.slug] = {
+      slug: s.slug,
+      name: s.name,
+      short: s.short,
+      corridor_id: s.cid,
+      passes: s.passes,
+      resort_type: s.town ? 'destination_town' : 'day_area',
+      has_evening_town: s.town,
+      lift_open: s.open,
+      lift_close: s.close,
+      data_quality: s.q,
+      caveat: s.cav,
+      parking_live_status: s.park,
+      live_corridor_status: { wb: s.st, eb: 'FLOWING' },
+      routes: {
+        g_i70_morrison: 'I-70 Floyd Hill',
+        g_us6_golden: 'US-6 Clear Creek',
+      },
+    };
+    const mkSlots = (pastFlag) => ({
+      wb: {
+        g_i70_morrison: [
+          [6, s.baseS + 300, s.baseS, s.baseS + 800, s.d + 6, 0, s.cf, pastFlag],
+          [7, s.baseS, s.baseS - 200, s.baseS + 450, s.d, 0, s.cf, pastFlag],
+          [8, s.baseS + 400, s.baseS + 100, s.baseS + 900, s.d + 8, 0, s.cf, pastFlag],
+          [14, s.baseS - 100, s.baseS - 250, s.baseS + 200, 4, 0, s.cf, 0],
+          [16, s.baseS + 600, s.baseS + 200, s.baseS + 1200, 18, 0, s.cf, 0],
+          [18, s.baseS - 200, s.baseS - 300, s.baseS + 100, 2, 0, s.cf, 0],
+        ],
+        g_us6_golden: [
+          [6, s.baseS + 360, s.baseS + 60, s.baseS + 860, s.d + 6, 0, s.cf, pastFlag],
+          [7, s.baseS + 60, s.baseS - 140, s.baseS + 510, s.d, 0, s.cf, pastFlag],
+          [8, s.baseS + 460, s.baseS + 160, s.baseS + 960, s.d + 8, 0, s.cf, pastFlag],
+        ],
+      },
+      eb: {
+        g_i70_morrison: [
+          [14, s.baseS, s.baseS - 200, s.baseS + 400, 8, 0, s.cf, 0],
+          [16, s.baseS + 900, s.baseS + 400, s.baseS + 1500, 24, 0, s.cf, 0],
+          ...(s.town
+            ? [
+                [18, s.baseS + 200, s.baseS, s.baseS + 500, 6, 0, s.cf, 0],
+                [20, s.baseS - 150, s.baseS - 250, s.baseS + 150, 2, 0, s.cf, 0],
+                [21, s.baseS - 200, s.baseS - 300, s.baseS + 100, 0, 0, s.cf, 0],
+              ]
+            : []),
+        ],
+      },
+    });
+    day0Resorts[s.slug] = mkSlots(1);
+    day1Resorts[s.slug] = mkSlots(0);
+  }
+  return {
+    schema_version: '2.1',
+    generated_at_utc: '2026-12-06T05:15:00Z',
+    local_time: '2026-12-05 22:15 MST',
+    timezone: 'America/Denver',
+    pass_season: '2026-27',
+    tuple_fields: ['h', 'm_s', 'lo_s', 'hi_s', 'd_m', 'cl', 'cf', 'past'],
+    valid_dates: ['2026-12-05', '2026-12-06'],
+    resorts,
+    days: [
+      { date: '2026-12-05', day_label: 'Sat Dec 05', day_kind: 'weekend', horizon_days: 0, is_holiday: false, resorts: day0Resorts },
+      { date: '2026-12-06', day_label: 'Sun Dec 06', day_kind: 'weekend', horizon_days: 1, is_holiday: false, resorts: day1Resorts },
+    ],
+  };
+}
+
+function makeFixtureServer({ omitLive = false, liveStatus = 200 } = {}) {
+  const requestsSeen = [];
   const fixtures = {
     '/api/v1/index.json': {
-      schema_version: '2.0',
+      schema_version: '2.1',
+      generated_at_utc: '2026-12-06T05:15:00Z',
       local_time: '2026-12-05 22:15 MST',
+      endpoints: {
+        live: 'https://drive.ski/api/v1/live.json',
+        compare: 'https://drive.ski/api/v1/compare.json',
+      },
       hubs: [{ id: 'denver', label: 'Denver' }, { id: 'boulder', label: 'Boulder' }],
       resorts: [
-        { slug: 'breck', name: 'Breckenridge', data_quality: 'high', resort_type: 'destination_town' },
-        { slug: 'eldora', name: 'Eldora', data_quality: 'low_unmeasured', resort_type: 'day_area' },
+        { slug: 'breck', name: 'Breckenridge', corridor_id: 'I-70', lift_open: '08:55', lift_close: '16:00', data_quality: 'high', resort_type: 'destination_town', passes: ['epic'], pass_season: '2026-27', parking_status: 'NO_VMS_ALERT' },
+        { slug: 'eldora', name: 'Eldora', corridor_id: 'CO-119', lift_open: '09:00', lift_close: '16:00', data_quality: 'low_unmeasured', resort_type: 'day_area', passes: ['ikon'], pass_season: '2026-27', parking_status: 'NO_VMS_ALERT' },
       ],
       corridor_status_summary: { 'I-70': { wb_status: 'SLOW', wb_coverage_pct: 96.0 } },
     },
+    '/api/v1/live.json': {
+      schema_version: '2.1',
+      generated_at_utc: '2026-12-06T05:15:00Z',
+      local_time: '2026-12-05 22:15 MST',
+      timezone: 'America/Denver',
+      corridors: {
+        'I-70': {
+          wb: {
+            status: 'SLOW',
+            mean_mph: 44.0,
+            coverage_pct: 96.0,
+            traction_law_summary: 'Passenger Vehicle Traction Law (Code 15) active: AWD/4WD or winter tires with 3/16 in tread required.',
+            chain_law_summary: null,
+            mexl_status: 'MEXL Closed',
+          },
+          eb: { status: 'FLOWING', mean_mph: 58.0, coverage_pct: 92.0, traction_law_summary: null, chain_law_summary: null, mexl_status: 'MEXL Open' },
+        },
+        'CO-119': { wb: { status: 'NO_DATA', coverage_pct: 0.0 }, eb: { status: 'NO_DATA', coverage_pct: 0.0 } },
+      },
+      active_alerts: [{ event: 'Winter Storm Warning', headline: 'Warning until 11 AM' }],
+      parking_vms: {
+        abasin: [{ message: 'A-BASIN LOTS FILLING USE SHUTTLE', issued_utc: '2026-12-06T04:55:00Z' }],
+      },
+    },
     '/api/v1/corridor.json': {
       schema_version: '2.0',
+      generated_at_utc: '2026-12-06T05:15:00Z',
       local_time: '2026-12-05 22:15 MST',
       corridors: {
         'I-70': { wb: { status: 'SLOW', mean_mph: 44.0, coverage_pct: 96.0 }, eb: { status: 'FLOWING', mean_mph: 58.0, coverage_pct: 92.0 } },
@@ -37,11 +253,59 @@ function makeFixtureServer() {
       },
       active_alerts: [{ event: 'Winter Storm Warning', headline: 'Warning until 11 AM' }],
     },
+    '/api/v1/compare.json': buildCompareFixture(),
     '/api/v1/receipts.json': {
-      schema_version: '2.0',
-      summary: { graded_count: 2, pending_count: 4, mae_min: 7.5, within_15m_pct: 100.0 },
-      pending_calls: [],
-      graded_receipts: [],
+      schema_version: '2.1',
+      generated_at_utc: '2026-12-06T05:15:00Z',
+      local_time: '2026-12-05 22:15 MST',
+      summary: { graded_count: 8, pending_count: 4, mae_min: 7.5, within_15m_pct: 100.0 },
+      horizon_summary: { morning_of: { mae_min: 6.2, count: 5 } },
+      closure_scorecard: { true_positives: 1, false_positives: 0 },
+      baseline_benchmark: { is_underpowered: true, drive_ski_refinement_gain: '-4.2 min' },
+      self_improvement: { model_rev: 'abc123' },
+      daily_summaries: Array.from({ length: 8 }, (_, i) => ({
+        date: `2026-12-0${(i % 6) + 1}`,
+        label: `I-70 WB -> Breck #${i + 1}`,
+        sentence: 'Called 1h20m, drove 1h15m (-5m)',
+        horizon: 'morning_of',
+        extra_verbose_blob: 'x'.repeat(200),
+      })),
+      pending_calls: Array.from({ length: 6 }, (_, i) => ({
+        target_date: '2026-12-06',
+        label: `Pending #${i + 1}`,
+        horizon: 'night_before',
+        best_window: '6:00 AM - 7:00 AM',
+        predicted_trunk_human: '1h12m',
+        confidence: 78,
+        verdict: 'GO',
+        extra_field: 'y'.repeat(120),
+      })),
+      graded_receipts: Array.from({ length: 8 }, (_, i) => ({
+        target_date: '2026-12-05',
+        label: `Graded #${i + 1}`,
+        horizon: 'morning_of',
+        best_window: '7:00 AM - 8:00 AM',
+        predicted_trunk_s: 4800,
+        predicted_trunk_human: '1h20m',
+        actual_trunk_s: 4500,
+        actual_trunk_human: '1h15m',
+        error_min: -5.0,
+        hit_within_15m: true,
+        predicted_closed: false,
+        actual_closed: false,
+        confidence: 80,
+        postmortem: {
+          cause_code: 'ON_TARGET',
+          explanation: 'Long detailed explanation '.repeat(20),
+          tuning_action: 'Long tuning action '.repeat(15),
+        },
+      })),
+      hourly_postmortems: Array.from({ length: 20 }, (_, i) => ({
+        date: '2026-12-05',
+        hour: 6 + (i % 10),
+        corridor: 'I-70',
+        explanation: 'Hourly diagnostic detail '.repeat(30),
+      })),
     },
     '/api/v1/feeders.json': {
       schema_version: '2.0',
@@ -67,7 +331,8 @@ function makeFixtureServer() {
       ],
     },
     '/api/v1/resorts/breck.json': {
-      schema_version: '2.0',
+      schema_version: '2.1',
+      generated_at_utc: '2026-12-06T05:15:00Z',
       local_time: '2026-12-05 22:15 MST',
       resort: {
         slug: 'breck',
@@ -77,10 +342,56 @@ function makeFixtureServer() {
         lift_open: '08:55',
         lift_close: '16:00',
         has_evening_town: true,
+        passes: ['epic'],
+        pass_season: '2026-27',
+        parking: {
+          live_status: 'NO_VMS_ALERT',
+          total_capacity_vehicles: 4200,
+          free_lots_count: 2,
+          paid_lots_count: 5,
+          provenance: 'cdot_vms_and_static_catalog',
+          active_vms_alerts: [],
+        },
         data_provenance: { data_quality: 'high', caveat: '' },
       },
-      live_corridor: { wb: { status: 'SLOW', mean_mph: 44.0 } },
-      active_alerts: [{ event: 'Winter Storm Warning', headline: 'Warning until 11 AM' }],
+      live_corridor: {
+        wb: {
+          status: 'SLOW',
+          has_closure: false,
+          mean_mph: 44.0,
+          coverage_pct: 96.0,
+          traction_law_summary: 'Code 15 Passenger Vehicle Traction Law active on I-70 WB.',
+          chain_law_summary: null,
+          mexl_status: 'MEXL Closed',
+        },
+        eb: {
+          status: 'FLOWING',
+          has_closure: false,
+          mean_mph: 58.0,
+          coverage_pct: 92.0,
+          traction_law_summary: null,
+          chain_law_summary: null,
+          mexl_status: 'MEXL Open',
+        },
+      },
+      live_routes: {
+        wb: {
+          g_us6_golden: {
+            corridor_id: 'US-6',
+            label: 'US-6 Clear Creek',
+            status: 'SLOW',
+            has_closure: false,
+            measured: true,
+            source: 'live_cam_cv',
+            mean_mph: 35,
+            min_mph: 30,
+            delay_min: 6,
+            road_condition: 'snowy',
+            incidents: [],
+          },
+        },
+      },
+      active_alerts: [{ event: 'Winter Storm Warning', headline: 'Warning until 11 AM', severity: 'Severe', onset: '2026-12-06T04:00:00-07:00', ends: '2026-12-06T11:00:00-07:00' }],
       route_days: [
         {
           date: '2026-12-05',
@@ -92,10 +403,21 @@ function makeFixtureServer() {
             g_i70_morrison: {
               route: 'I-70 Floyd Hill',
               dist_m: 100000,
-              hours: [{ h: 6, m_s: 6000, lo_s: 5700, hi_s: 6400, d_m: 30, st: 'CONGESTED', cl: false, cf: 85, sn: 2, tc: -8, r: 'peak', past: true }],
+              hours: [{ h: 6, m_s: 6000, lo_s: 5700, hi_s: 6400, d_m: 30, st: 'CONGESTED', cl: false, cf: 85, sn: 2, tc: -8, r: 'peak', past: true, act_s: 5820 }],
+            },
+          },
+          wb_ext: {
+            g_i70_morrison: {
+              route: 'I-70 Floyd Hill',
+              dist_m: 100000,
+              hours: [
+                { h: 14, m_s: 4500, lo_s: 4200, hi_s: 4900, d_m: 5, st: 'OPEN', cl: false, cf: 84, sn: 0, tc: -4, r: 'clear afternoon', past: true },
+                { h: 18, m_s: 4320, lo_s: 4100, hi_s: 4700, d_m: 2, st: 'OPEN', cl: false, cf: 84, sn: 0, tc: -7, r: 'evening clear', past: false },
+              ],
             },
           },
           eb: {},
+          eb_ext: {},
         },
         {
           date: '2026-12-06',
@@ -108,28 +430,72 @@ function makeFixtureServer() {
               route: 'I-70 Floyd Hill',
               dist_m: 100000,
               hours: [
-                { h: 6, m_s: 6000, lo_s: 5600, hi_s: 6600, d_m: 30, st: 'CONGESTED', cl: false, cf: 82, sn: 3, tc: -9, r: 'snow', past: false },
-                { h: 7, m_s: 5400, lo_s: 5100, hi_s: 5800, d_m: 15, st: 'SLOW', cl: false, cf: 82, sn: 1, tc: -8, r: 'snow', past: false },
+                { h: 5, m_s: 4800, lo_s: 4500, hi_s: 5200, d_m: 6, st: 'OPEN', cl: false, cf: 84, sn: 1, tc: -10, r: 'early clear', attr: { t: 4, w: 2, l: 0 }, past: false },
+                { h: 6, m_s: 6000, lo_s: 5600, hi_s: 6900, d_m: 30, st: 'CONGESTED', cl: false, cf: 82, sn: 3, tc: -9, r: 'snow', attr: { t: 18, w: 12, l: 0 }, past: false },
+                { h: 7, m_s: 5400, lo_s: 5100, hi_s: 6000, d_m: 15, st: 'SLOW', cl: false, cf: 82, sn: 1, tc: -8, r: 'snow', attr: { t: 10, w: 5, l: 0 }, past: false },
+                { h: 8, m_s: 5100, lo_s: 4800, hi_s: 5600, d_m: 10, st: 'SLOW', cl: false, cf: 83, sn: 0.5, tc: -7, r: 'easing', attr: { t: 8, w: 2, l: 0 }, past: false },
               ],
             },
             g_us6_golden: {
               route: 'US-6 Clear Creek',
               dist_m: 98000,
               hours: [
-                { h: 6, m_s: 6060, lo_s: 5660, hi_s: 6660, d_m: 29, st: 'CONGESTED', cl: false, cf: 82, sn: 3, tc: -9, r: 'snow', past: false },
-                { h: 7, m_s: 5460, lo_s: 5160, hi_s: 5860, d_m: 14, st: 'SLOW', cl: false, cf: 82, sn: 1, tc: -8, r: 'snow', past: false },
+                { h: 5, m_s: 4860, lo_s: 4560, hi_s: 5260, d_m: 6, st: 'OPEN', cl: false, cf: 84, sn: 1, tc: -10, r: 'early clear', past: false },
+                { h: 6, m_s: 6060, lo_s: 5660, hi_s: 6960, d_m: 29, st: 'CONGESTED', cl: false, cf: 82, sn: 3, tc: -9, r: 'snow', past: false },
+                { h: 7, m_s: 5460, lo_s: 5160, hi_s: 6060, d_m: 14, st: 'SLOW', cl: false, cf: 82, sn: 1, tc: -8, r: 'snow', past: false },
+                { h: 8, m_s: 5160, lo_s: 4860, hi_s: 5660, d_m: 10, st: 'SLOW', cl: false, cf: 83, sn: 0.5, tc: -7, r: 'easing', past: false },
               ],
             },
           },
-          eb: {},
+          wb_ext: {
+            g_i70_morrison: {
+              route: 'I-70 Floyd Hill',
+              dist_m: 100000,
+              hours: [
+                { h: 12, m_s: 4500, lo_s: 4200, hi_s: 4900, d_m: 5, st: 'OPEN', cl: false, cf: 82, sn: 0, tc: -5, r: 'midday clear', past: false },
+                { h: 16, m_s: 5400, lo_s: 5000, hi_s: 6000, d_m: 18, st: 'SLOW', cl: false, cf: 80, sn: 0, tc: -6, r: 'friday drive-up', past: false },
+                { h: 19, m_s: 4200, lo_s: 4000, hi_s: 4600, d_m: 2, st: 'OPEN', cl: false, cf: 84, sn: 0, tc: -9, r: 'evening clear', past: false },
+              ],
+            },
+          },
+          eb: {
+            g_i70_morrison: {
+              route: 'I-70 Floyd Hill',
+              dist_m: 100000,
+              hours: [
+                { h: 14, m_s: 4800, lo_s: 4500, hi_s: 5300, d_m: 10, st: 'SLOW', cl: false, cf: 82, sn: 0, tc: -4, r: 'early exodus', past: false },
+                { h: 16, m_s: 6600, lo_s: 6000, hi_s: 7400, d_m: 38, st: 'CONGESTED', cl: false, cf: 80, sn: 0, tc: -5, r: 'peak return', past: false },
+                { h: 18, m_s: 5100, lo_s: 4800, hi_s: 5600, d_m: 14, st: 'SLOW', cl: false, cf: 82, sn: 0, tc: -7, r: 'easing', past: false },
+              ],
+            },
+          },
+          eb_ext: {
+            g_i70_morrison: {
+              route: 'I-70 Floyd Hill',
+              dist_m: 100000,
+              hours: [
+                { h: 20, m_s: 4200, lo_s: 4000, hi_s: 4600, d_m: 2, st: 'OPEN', cl: false, cf: 85, sn: 0, tc: -9, r: 'late clear', past: false },
+                { h: 21, m_s: 4140, lo_s: 3960, hi_s: 4500, d_m: 0, st: 'OPEN', cl: false, cf: 85, sn: 0, tc: -10, r: 'free flow', past: false },
+              ],
+            },
+          },
         },
       ],
     },
   };
 
+  if (omitLive) delete fixtures['/api/v1/live.json'];
+
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
-      const payload = fixtures[(req.url || '/').split('?')[0]];
+      const pathname = (req.url || '/').split('?')[0];
+      requestsSeen.push(pathname);
+      if (pathname === '/api/v1/live.json' && liveStatus !== 200) {
+        res.statusCode = liveStatus;
+        res.end('Upstream error');
+        return;
+      }
+      const payload = fixtures[pathname];
       if (!payload) {
         res.statusCode = 404;
         res.end('Not Found');
@@ -139,12 +505,12 @@ function makeFixtureServer() {
       res.end(JSON.stringify(payload));
     });
     server.listen(0, '127.0.0.1', () => {
-      resolve({ server, baseUrl: `http://127.0.0.1:${server.address().port}` });
+      resolve({ server, baseUrl: `http://127.0.0.1:${server.address().port}`, requestsSeen });
     });
   });
 }
 
-test('stdio MCP server handles initialize, tools/list, and all 4 tools cleanly', async () => {
+test('stdio MCP server handles 2025-06-18 negotiation, tools/list, and all 5 tools with 1-to-1 outputSchema parity', async () => {
   const { server, baseUrl } = await makeFixtureServer();
   try {
     const child = spawn(process.execPath, [path.join(ROOT, 'mcp', 'server.mjs')], {
@@ -162,7 +528,7 @@ test('stdio MCP server handles initialize, tools/list, and all 4 tools cleanly',
     });
 
     const send = (obj) => child.stdin.write(`${JSON.stringify(obj)}\n`);
-    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
     send({ jsonrpc: '2.0', method: 'notifications/initialized' });
     send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_ski_departure', arguments: { resort: 'breck', origin: '80302' } } });
@@ -170,13 +536,16 @@ test('stdio MCP server handles initialize, tools/list, and all 4 tools cleanly',
     send({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'get_corridor_status', arguments: { corridor: 'I-70' } } });
     send({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'list_resorts', arguments: {} } });
     send({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'get_accuracy_receipts', arguments: {} } });
+    send({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'compare_resorts', arguments: { origin: 'denver' } } });
     child.stdin.end();
 
     await new Promise((resolve) => child.on('close', resolve));
     const byId = Object.fromEntries(lines.map((r) => [r.id, r]));
 
     assert.equal(byId[1].result.serverInfo.name, 'drive-ski');
-    assert.equal(byId[2].result.tools.length, 4);
+    assert.equal(byId[1].result.serverInfo.version, '2.1.0');
+    assert.equal(byId[1].result.protocolVersion, '2025-06-18');
+    assert.equal(byId[2].result.tools.length, 5);
     for (const tool of byId[2].result.tools) {
       assert.equal(typeof tool.annotations?.title, 'string');
       assert.ok(tool.annotations.title.length > 0);
@@ -184,28 +553,58 @@ test('stdio MCP server handles initialize, tools/list, and all 4 tools cleanly',
       assert.equal(tool.annotations.destructiveHint, false);
       assert.equal(tool.annotations.idempotentHint, true);
       assert.equal(tool.annotations.openWorldHint, true);
+      assert.equal(tool.outputSchema?.type, 'object', `${tool.name} missing outputSchema`);
     }
+    // Resort input keeps string (NO enum) so aliases never fail pre-flight
+    const depTool = byId[2].result.tools.find((t) => t.name === 'get_ski_departure');
+    assert.equal(depTool.inputSchema.properties.resort.enum, undefined);
+    assert.deepEqual(depTool.inputSchema.properties.time_of_day.enum, ['ski_day', 'afternoon_evening', 'all']);
+    assert.deepEqual(depTool.inputSchema.properties.confidence_level.enum, ['typical', 'conservative']);
 
     // 80302 resolves to Boulder ZIP (9xj5sk) -> picks US-6 Clear Creek with utm_source=mcp attribution
-    const depZip = byId[3].result.structuredContent;
+    const depZip = assertToolResultContract('get_ski_departure', byId[3]);
     assert.equal(depZip.origin.zone_geohash, '9xj5sk');
     assert.equal(depZip.recommended_route, 'US-6 Clear Creek');
     assert.equal(depZip.short_url, 'https://drive.ski/?to=breck&dir=wb&at=9xj5sk&utm_source=mcp');
+    assert.deepEqual(depZip.resort.passes, ['epic']);
+    assert.equal(depZip.resort.pass_season, '2026-27');
+    assert.equal(depZip.parking.live_status, 'NO_VMS_ALERT');
+    assert.match(depZip.traction_law_summary, /Code 15/);
+    assert.ok(depZip.live_routes.g_us6_golden);
 
     // "denver" (6 valid Base32 chars!) MUST resolve to Denver (9xj64f), NOT a random geohash!
-    const depDenver = byId[4].result.structuredContent;
+    const depDenver = assertToolResultContract('get_ski_departure', byId[4]);
     assert.equal(depDenver.origin.zone_geohash, '9xj64f');
     assert.equal(depDenver.recommended_route, 'I-70 Floyd Hill');
+    assert.ok(byteLen(depDenver) <= 8192, `get_ski_departure exceeded 8 KB: ${byteLen(depDenver)} B`);
 
-    assert.deepEqual(Object.keys(byId[5].result.structuredContent.corridors), ['I-70']);
-    assert.equal(byId[6].result.structuredContent.resorts.length, 2);
-    assert.equal(byId[7].result.structuredContent.summary.mae_min, 7.5);
+    const corr = assertToolResultContract('get_corridor_status', byId[5]);
+    assert.deepEqual(Object.keys(corr.corridors), ['I-70']);
+    assert.match(corr.corridors['I-70'].wb.traction_law_summary, /Code 15/);
+    assert.ok(Array.isArray(corr.parking_vms.abasin));
+
+    const list = assertToolResultContract('list_resorts', byId[6]);
+    assert.equal(list.resorts.length, 2);
+    assert.deepEqual(list.resorts[0].passes, ['epic']);
+    assert.equal(list.resorts[0].parking_status, 'NO_VMS_ALERT');
+
+    const receipts = assertToolResultContract('get_accuracy_receipts', byId[7]);
+    assert.equal(receipts.summary.mae_min, 7.5);
+    assert.equal(receipts.detail, 'summary');
+    assert.equal(receipts.graded_receipts.length, 5);
+    assert.equal(Object.prototype.hasOwnProperty.call(receipts, 'hourly_postmortems'), false);
+    assert.ok(byteLen(receipts) <= 5120, `get_accuracy_receipts summary exceeded 5 KB: ${byteLen(receipts)} B`);
+
+    const cmp = assertToolResultContract('compare_resorts', byId[8]);
+    assert.equal(cmp.resort_count, 10);
+    assert.equal(cmp.resorts[0].rank, 1);
+    assert.ok(byteLen(cmp) <= 7168, `compare_resorts (10 resorts) exceeded 7 KB: ${byteLen(cmp)} B`);
   } finally {
     server.close();
   }
 });
 
-test('Cloudflare Worker Streamable HTTP MCP endpoint handles GET, OPTIONS, POST /mcp, and 405', async () => {
+test('Cloudflare Worker Streamable HTTP MCP endpoint handles GET, OPTIONS, MCP-Protocol-Version header negotiation, and 405', async () => {
   const { server, baseUrl } = await makeFixtureServer();
   try {
     const env = { DRIVE_SKI_BASE_URL: baseUrl };
@@ -213,17 +612,44 @@ test('Cloudflare Worker Streamable HTTP MCP endpoint handles GET, OPTIONS, POST 
     const optRes = await worker.fetch(new Request('https://mcp.drive.ski/mcp', { method: 'OPTIONS' }), env);
     assert.equal(optRes.status, 204);
     assert.equal(optRes.headers.get('Access-Control-Allow-Origin'), '*');
+    assert.match(optRes.headers.get('Access-Control-Allow-Headers'), /MCP-Protocol-Version/);
+    assert.match(optRes.headers.get('Access-Control-Expose-Headers'), /MCP-Protocol-Version/);
 
     const getRes = await worker.fetch(new Request('https://mcp.drive.ski/mcp', { method: 'GET' }), env);
     assert.equal(getRes.status, 200);
     const meta = await getRes.json();
     assert.equal(meta.transport, 'streamable-http');
-    assert.equal(meta.tools.length, 4);
+    assert.equal(meta.tools.length, 5);
+    assert.ok(meta.tools.includes('compare_resorts'));
+
+    // Initialize negotiating 2025-03-26 echoes 2025-03-26 in both JSON and HTTP header
+    const initLegacy = await worker.fetch(
+      new Request('https://mcp.drive.ski/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }),
+      }),
+      env,
+    );
+    assert.equal(initLegacy.headers.get('MCP-Protocol-Version'), '2025-03-26');
+    assert.equal((await initLegacy.json()).result.protocolVersion, '2025-03-26');
+
+    // Unsupported version defaults to 2025-06-18
+    const initUnknown = await worker.fetch(
+      new Request('https://mcp.drive.ski/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '2024-11-05' } }),
+      }),
+      env,
+    );
+    assert.equal(initUnknown.headers.get('MCP-Protocol-Version'), '2025-06-18');
+    assert.equal((await initUnknown.json()).result.protocolVersion, '2025-06-18');
 
     const postRes = await worker.fetch(
       new Request('https://mcp.drive.ski/mcp', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'MCP-Protocol-Version': '2025-06-18' },
         body: JSON.stringify({
           jsonrpc: '2.0',
           id: 9,
@@ -234,9 +660,11 @@ test('Cloudflare Worker Streamable HTTP MCP endpoint handles GET, OPTIONS, POST 
       env,
     );
     assert.equal(postRes.status, 200);
+    assert.equal(postRes.headers.get('MCP-Protocol-Version'), '2025-06-18');
     const rpc = await postRes.json();
-    assert.equal(rpc.result.structuredContent.origin.zone_geohash, '9xj4jt');
-    assert.equal(rpc.result.structuredContent.adaptive_mode, 'osrm_multi_gateway');
+    const sc = assertToolResultContract('get_ski_departure', rpc);
+    assert.equal(sc.origin.zone_geohash, '9xj4jt');
+    assert.equal(sc.adaptive_mode, 'osrm_multi_gateway');
 
     const badRes = await worker.fetch(new Request('https://mcp.drive.ski/mcp', { method: 'DELETE' }), env);
     assert.equal(badRes.status, 405);
@@ -255,6 +683,8 @@ test('Official MCP Registry server.json and .well-known/mcp-registry-auth satisf
   assert.equal(serverJson.name, 'ski.drive/drive-ski');
   assert.equal(pkgJson.mcpName, serverJson.name);
   assert.equal(serverJson.version, manifest.serverInfo.version);
+  assert.equal(pkgJson.version, manifest.serverInfo.version);
+  assert.equal(serverJson.version, '2.1.0');
   assert.ok(serverJson.title.length > 0 && serverJson.title.length <= 100);
   assert.ok(serverJson.description.length > 0 && serverJson.description.length <= 100);
   assert.equal(serverJson.websiteUrl, 'https://drive.ski');
@@ -262,114 +692,449 @@ test('Official MCP Registry server.json and .well-known/mcp-registry-auth satisf
   assert.match(authProof, /^v=MCPv1; k=ed25519; p=[A-Za-z0-9+/=]{43,44}$/);
 });
 
-test('MCP protocol handler returns clean JSON-RPC 2.0 errors, empty prompt/resource lists, origin_fallback, and resilient input parsing', async () => {
+test('get_ski_departure supports arrive_by (typical vs conservative P90), time_of_day (afternoon_evening & all), and strict zero-silent fallbacks', async () => {
   const { server, baseUrl } = await makeFixtureServer();
   try {
-    // 1. Prompts/resources list endpoints return clean empty lists (no spurious 400s from MCP observatories)
-    const promptsRes = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'prompts/list' }, { baseUrl });
-    assert.deepEqual(promptsRes, { jsonrpc: '2.0', id: 1, result: { prompts: [] } });
-    const resourcesRes = await handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'resources/list' }, { baseUrl });
-    assert.deepEqual(resourcesRes, { jsonrpc: '2.0', id: 2, result: { resources: [] } });
-    const templatesRes = await handleMcpRequest({ jsonrpc: '2.0', id: 3, method: 'resources/templates/list' }, { baseUrl });
-    assert.deepEqual(templatesRes, { jsonrpc: '2.0', id: 3, result: { resourceTemplates: [] } });
+    // 1. arrive_by typical vs conservative P90
+    const typReply = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'get_ski_departure',
+          arguments: { resort: 'breck', origin: 'denver', date: 'tomorrow', arrive_by: '8:30 AM', confidence_level: 'typical' },
+        },
+      },
+      { baseUrl },
+    );
+    const typ = assertToolResultContract('get_ski_departure', typReply);
+    assert.equal(typ.date, '2026-12-06');
+    assert.equal(typ.date_fallback, false);
+    assert.equal(typ.arrive_by_recommendation.feasible, true);
+    assert.equal(typ.arrive_by_recommendation.target_arrival, '8:30 AM');
+    assert.equal(typ.arrive_by_recommendation.confidence_level, 'typical');
+
+    const consReply = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'get_ski_departure',
+          arguments: { resort: 'breck', origin: 'denver', date: '2026-12-06', arrive_by: '08:30', confidence_level: 'conservative' },
+        },
+      },
+      { baseUrl },
+    );
+    const cons = assertToolResultContract('get_ski_departure', consReply);
+    assert.equal(cons.arrive_by_recommendation.feasible, true);
+    assert.equal(cons.arrive_by_recommendation.confidence_level, 'conservative');
+    assert.ok(
+      cons.arrive_by_recommendation.leave_by_hour < typ.arrive_by_recommendation.leave_by_hour,
+      'conservative leave_by_hour must leave strictly earlier when P90 spread exceeds 15m',
+    );
+    assert.ok(
+      cons.arrive_by_recommendation.buffer_min >= 0 && cons.arrive_by_recommendation.buffer_min < 20,
+      `conservative buffer_min must measure slack against P90 arrival (got ${cons.arrive_by_recommendation.buffer_min})`,
+    );
+
+    // 2. Unreachable early arrive_by -> feasible: false with actionable note
+    const earlyReply = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: {
+          name: 'get_ski_departure',
+          arguments: { resort: 'breck', date: '2026-12-06', arrive_by: '05:30' },
+        },
+      },
+      { baseUrl },
+    );
+    const early = assertToolResultContract('get_ski_departure', earlyReply);
+    assert.equal(early.arrive_by_recommendation.feasible, false);
+    assert.equal(early.arrive_by_recommendation.leave_by_hour, null);
+    assert.match(early.arrive_by_recommendation.note, /unreachable/i);
+
+    // 3. time_of_day: afternoon_evening (WB uses wb_ext 12..19, EB merges eb >= 16 + eb_ext 20..21)
+    const wbAftReply = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: {
+          name: 'get_ski_departure',
+          arguments: { resort: 'breck', date: '2026-12-06', direction: 'wb', time_of_day: 'afternoon_evening' },
+        },
+      },
+      { baseUrl },
+    );
+    const wbAft = assertToolResultContract('get_ski_departure', wbAftReply);
+    assert.deepEqual(wbAft.hourly.map((h) => h.hour), [12, 16, 19]);
+    assert.equal(wbAft.best_hour, 19);
+
+    const ebAftReply = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: {
+          name: 'get_ski_departure',
+          arguments: { resort: 'breck', date: '2026-12-06', direction: 'eb', time_of_day: 'afternoon_evening' },
+        },
+      },
+      { baseUrl },
+    );
+    const ebAft = assertToolResultContract('get_ski_departure', ebAftReply);
+    assert.deepEqual(ebAft.hourly.map((h) => h.hour), [16, 18, 20, 21]);
+    assert.equal(ebAft.best_hour, 21);
+
+    // 4. time_of_day: all merges wb + wb_ext sorted
+    const wbAllReply = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'tools/call',
+        params: {
+          name: 'get_ski_departure',
+          arguments: { resort: 'breck', date: '2026-12-06', direction: 'wb', time_of_day: 'all' },
+        },
+      },
+      { baseUrl },
+    );
+    const wbAll = assertToolResultContract('get_ski_departure', wbAllReply);
+    assert.deepEqual(wbAll.hourly.map((h) => h.hour), [5, 6, 7, 8, 12, 16, 19]);
+
+    // 5. "today" resolves strictly to local_time date (2026-12-05)
+    const todayReply = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'tools/call',
+        params: {
+          name: 'get_ski_departure',
+          arguments: { resort: 'breck', date: 'today' },
+        },
+      },
+      { baseUrl },
+    );
+    const today = assertToolResultContract('get_ski_departure', todayReply);
+    assert.equal(today.date, '2026-12-05');
+    assert.equal(today.date_fallback, false);
+    assert.equal(today.past_window, true);
+    assert.equal(today.hourly[0].actual_s > 0, true);
+
+    // 6. Out-of-window date + unrecognized direction + out-of-state origin -> ALL emit explicit fallback + notes!
+    const fallbacksReply = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 8,
+        method: 'tools/call',
+        params: {
+          name: 'get_ski_departure',
+          arguments: { resort: 'Breckenridge, CO', origin: 'New York, NY', date: '2026-12-31', direction: 'sideways' },
+        },
+      },
+      { baseUrl },
+    );
+    const fb = assertToolResultContract('get_ski_departure', fallbacksReply);
+    assert.equal(fb.origin_fallback, true);
+    assert.match(fb.origin_note, /outside Colorado coverage/i);
+    assert.equal(fb.date_fallback, true);
+    assert.match(fb.date_note, /outside the forecast window/i);
+    assert.deepEqual(fb.valid_dates, ['2026-12-05', '2026-12-06']);
+    assert.equal(fb.direction_fallback, true);
+    assert.match(fb.direction_note, /Unrecognized direction/i);
+    assert.equal(fb.direction, 'wb');
+
+    // 7. Unit checks on date/direction/arrive_by parsers
+    assert.equal(resolveMcpDate('next friday', '2026-12-05 22:15 MST', ['2026-12-05', '2026-12-06']).fallback, true);
+    assert.equal(resolveMcpDate('2026-02-30', '2026-12-05 22:15 MST', ['2026-12-05']).fallback, true);
+    assert.equal(resolveMcpDirection('going_home').dir, 'eb');
+    assert.equal(resolveMcpDirection('going_home').fallback, false);
+    assert.equal(resolveMcpArriveBy('8:30 AM'), 8.5);
+    assert.equal(resolveMcpArriveBy('17:45'), 17.75);
+    assert.throws(() => resolveMcpArriveBy('25:99'), { message: /^Invalid arrive_by:/ });
+  } finally {
+    server.close();
+  }
+});
+
+test('compare_resorts supports pass filter, sorting, arrive_by, lazy places fetch, and <= 7 KB cap across all 10 resorts', async () => {
+  const { server, baseUrl, requestsSeen } = await makeFixtureServer();
+  try {
+    // 1. Default origin ("Denver") makes strictly 2 fetches (compare.json + feeders.json) and ZERO places.json fetch
+    requestsSeen.length = 0;
+    const allReply = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'compare_resorts', arguments: { origin: 'Denver' } },
+      },
+      { baseUrl },
+    );
+    const all = assertToolResultContract('compare_resorts', allReply);
+    assert.equal(requestsSeen.includes('/api/v1/places.json'), false, 'compare_resorts must skip places.json for canonical hubs');
+    assert.deepEqual(requestsSeen.slice().sort(), ['/api/v1/compare.json', '/api/v1/feeders.json']);
+    assert.equal(all.resort_count, 10);
+    assert.equal(all.date, '2026-12-06'); // day 0 all past -> auto-advanced to day 1
+    assert.equal(all.resorts[0].slug, 'eldora'); // fastest duration
+    assert.ok(byteLen(all) <= 7168, `compare_resorts (10 resorts) exceeded 7 KB: ${byteLen(all)} B`);
+
+    // 2. Pass filter (epic = 4, ikon = 5, independent = 1)
+    const epicReply = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'compare_resorts', arguments: { pass: 'epic', sort_by: 'delay' } },
+      },
+      { baseUrl },
+    );
+    const epic = assertToolResultContract('compare_resorts', epicReply);
+    assert.equal(epic.resort_count, 4);
+    assert.equal(epic.pass_filter, 'epic');
+    assert.ok(epic.resorts.every((r) => r.passes.includes('epic')));
+    assert.equal(epic.resorts[0].slug, 'keystone'); // lowest delay among Epic resorts
+
+    // 3. Resort subset with alias ("Mary Jane" -> "wp") + sort_by confidence + arrive_by + ZIP origin (triggers places.json)
+    requestsSeen.length = 0;
+    const subReply = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: {
+          name: 'compare_resorts',
+          arguments: {
+            origin: '80302',
+            resorts: ['Breckenridge', 'Mary Jane', 'loveland'],
+            sort_by: 'confidence',
+            arrive_by: '9:00 AM',
+            confidence_level: 'conservative',
+          },
+        },
+      },
+      { baseUrl },
+    );
+    const sub = assertToolResultContract('compare_resorts', subReply);
+    assert.equal(requestsSeen.includes('/api/v1/places.json'), true, 'ZIP origin must fetch places.json');
+    assert.equal(sub.origin.zone_geohash, '9xj5sk');
+    assert.equal(sub.resort_count, 3);
+    assert.equal(sub.resorts[0].slug, 'loveland'); // highest confidence (88)
+    assert.ok(sub.resorts.every((r) => typeof r.arrive_by_leave_clock === 'string'));
+    assert.ok(sub.resorts.every((r) => r.short_url.includes('utm_source=mcp')));
+
+    // 4. Option 1 compare.json merged hour filtering for time_of_day (afternoon_evening WB >= 12, EB >= 16)
+    const cmpWbAft = assertToolResultContract(
+      'compare_resorts',
+      await handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'tools/call',
+          params: { name: 'compare_resorts', arguments: { direction: 'wb', time_of_day: 'afternoon_evening', pass: 'epic' } },
+        },
+        { baseUrl },
+      ),
+    );
+    assert.equal(cmpWbAft.date, '2026-12-05'); // afternoon_evening day 0 has upcoming slots -> stays on day 0
+    assert.ok(cmpWbAft.resorts.every((r) => r.best_hour === 18));
+
+    const cmpEbAft = assertToolResultContract(
+      'compare_resorts',
+      await handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 5,
+          method: 'tools/call',
+          params: { name: 'compare_resorts', arguments: { direction: 'eb', time_of_day: 'afternoon_evening', resorts: ['breck', 'eldora'] } },
+        },
+        { baseUrl },
+      ),
+    );
+    const breckEb = cmpEbAft.resorts.find((r) => r.slug === 'breck');
+    const eldoraEb = cmpEbAft.resorts.find((r) => r.slug === 'eldora');
+    assert.equal(breckEb.best_hour, 21); // town resort includes 20..21
+    assert.equal(eldoraEb.best_hour, 16); // day area capped at 16
+  } finally {
+    server.close();
+  }
+});
+
+test('get_corridor_status reads live.json with HTTP 404 rollout fallback to corridor.json and rejects invalid corridors', async () => {
+  // 1. Rollout fallback when live.json is 404
+  const fallbackSrv = await makeFixtureServer({ omitLive: true });
+  try {
+    const res = await handleMcpRequest(
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_corridor_status', arguments: { corridor: 'i70' } } },
+      { baseUrl: fallbackSrv.baseUrl },
+    );
+    const sc = assertToolResultContract('get_corridor_status', res);
+    assert.deepEqual(Object.keys(sc.corridors), ['I-70']);
+    assert.deepEqual(sc.parking_vms, {});
+    assert.deepEqual(fallbackSrv.requestsSeen, ['/api/v1/live.json', '/api/v1/corridor.json']);
+  } finally {
+    fallbackSrv.server.close();
+  }
+
+  // 2. Non-404 error (500) on live.json must NOT fall back silently
+  const errSrv = await makeFixtureServer({ liveStatus: 500 });
+  try {
+    const res = await handleMcpRequest(
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_corridor_status', arguments: {} } },
+      { baseUrl: errSrv.baseUrl },
+    );
+    assertToolErrorContract(res, /^Upstream HTTP 500 for api\/v1\/live\.json$/);
+    assert.deepEqual(errSrv.requestsSeen, ['/api/v1/live.json']);
+  } finally {
+    errSrv.server.close();
+  }
+});
+
+test('get_accuracy_receipts enforces summary (<= 5 KB) vs full mode, including against live api/v1/receipts.json & breck.json', async () => {
+  const { server, baseUrl } = await makeFixtureServer();
+  try {
+    const fullReply = await handleMcpRequest(
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_accuracy_receipts', arguments: { detail: 'full', limit: 6 } } },
+      { baseUrl },
+    );
+    const full = assertToolResultContract('get_accuracy_receipts', fullReply);
+    assert.equal(full.detail, 'full');
+    assert.equal(full.graded_receipts.length, 6);
+    assert.equal(full.hourly_postmortems.length, 6);
+    assert.ok(full.graded_receipts[0].postmortem.explanation.length > 20);
+  } finally {
+    server.close();
+  }
+
+  // Validate real checked-in api/v1/*.json feeds against hard byte budgets & outputSchema!
+  const realFetch = async (url) => {
+    const p = new URL(url).pathname.replace(/^\/+/, '');
+    const fullPath = path.join(ROOT, p);
+    if (!fs.existsSync(fullPath)) return new Response('Not Found', { status: 404 });
+    return new Response(fs.readFileSync(fullPath, 'utf8'), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+
+  const realReceiptsReply = await handleMcpRequest(
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_accuracy_receipts', arguments: {} } },
+    { baseUrl: 'https://drive.ski', fetchImpl: realFetch },
+  );
+  const realReceipts = assertToolResultContract('get_accuracy_receipts', realReceiptsReply);
+  assert.ok(byteLen(realReceipts) <= 5120, `Real receipts summary exceeded 5 KB: ${byteLen(realReceipts)} B`);
+
+  const realDepReply = await handleMcpRequest(
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_ski_departure', arguments: { resort: 'breck', origin: 'denver' } } },
+    { baseUrl: 'https://drive.ski', fetchImpl: realFetch },
+  );
+  const realDep = assertToolResultContract('get_ski_departure', realDepReply);
+  assert.ok(byteLen(realDep) <= 8192, `Real breck get_ski_departure exceeded 8 KB: ${byteLen(realDep)} B`);
+});
+
+test('MCP protocol handler returns clean JSON-RPC 2.0 errors, strict parameter validation errors without structuredContent, and resilient input parsing', async () => {
+  const { server, baseUrl } = await makeFixtureServer();
+  try {
+    // 1. Prompts/resources list endpoints return clean empty lists
+    assert.deepEqual(await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'prompts/list' }, { baseUrl }), { jsonrpc: '2.0', id: 1, result: { prompts: [] } });
+    assert.deepEqual(await handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'resources/list' }, { baseUrl }), { jsonrpc: '2.0', id: 2, result: { resources: [] } });
+    assert.deepEqual(await handleMcpRequest({ jsonrpc: '2.0', id: 3, method: 'resources/templates/list' }, { baseUrl }), { jsonrpc: '2.0', id: 3, result: { resourceTemplates: [] } });
 
     // 2. Genuine unknown methods return JSON-RPC -32601
     const unknownMethod = await handleMcpRequest({ jsonrpc: '2.0', id: 4, method: 'server/discover' }, { baseUrl });
     assert.equal(unknownMethod.error.code, -32601);
     assert.match(unknownMethod.error.message, /Method not found: server\/discover/);
 
-    // 3. Unknown tool probes (e.g., __verifymcp_auth_probe_*) return clean JSON-RPC -32602 (never 500)
+    // 3. Unknown tool probes return clean JSON-RPC -32602
     const probeRes = await handleMcpRequest(
-      {
-        jsonrpc: '2.0',
-        id: 5,
-        method: 'tools/call',
-        params: { name: '__verifymcp_auth_probe_b68a0b1283cb6aa1__', arguments: {} },
-      },
+      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: '__verifymcp_auth_probe_b68a0b1283cb6aa1__', arguments: {} } },
       { baseUrl },
     );
     assert.equal(probeRes.error.code, -32602);
     assert.match(probeRes.error.message, /^Unknown tool:/);
 
-    // 4. Malformed JSON-RPC requests & params return -32600 / -32602 cleanly
+    // 4. Malformed JSON-RPC requests & params return -32600 / -32602
     assert.equal((await handleMcpRequest(null)).error.code, -32600);
     assert.equal((await handleMcpRequest([])).error.code, -32600);
     assert.equal((await handleMcpRequest({ jsonrpc: '1.0', id: 6, method: 'ping' })).error.code, -32600);
     assert.equal((await handleMcpRequest({ jsonrpc: '2.0', id: 7 })).error.code, -32600);
     assert.equal((await handleMcpRequest({ jsonrpc: '2.0', id: { bad: 1 }, method: 'ping' })).error.code, -32600);
     assert.equal((await handleMcpRequest({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: ['bad'] })).error.code, -32602);
-    assert.equal(
-      (await handleMcpRequest({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'get_ski_departure', arguments: 'breck' } })).error.code,
-      -32602,
-    );
+    assert.equal((await handleMcpRequest({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'get_ski_departure', arguments: 'breck' } })).error.code, -32602);
 
-    // 5. Notifications without id return null (including non-notifications/* methods)
+    // 5. Notifications without id return null
     assert.equal(await handleMcpRequest({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
     assert.equal(await handleMcpRequest({ jsonrpc: '2.0', method: 'cancelled' }), null);
 
-    // 6. Empty / invalid resort on get_ski_departure returns guided isError result (never unhandled exception)
-    const emptyResort = await handleMcpRequest(
-      { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'get_ski_departure', arguments: {} } },
-      { baseUrl },
+    // 6. Strict input validation errors -> isError: true and NO structuredContent
+    assertToolErrorContract(
+      await handleMcpRequest({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'get_ski_departure', arguments: {} } }, { baseUrl }),
+      /^Unknown resort\./,
     );
-    assert.equal(emptyResort.result.isError, true);
-    assert.match(emptyResort.result.content[0].text, /^Unknown resort\./);
+    assertToolErrorContract(
+      await handleMcpRequest({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'get_corridor_status', arguments: { corridor: 'I-99' } } }, { baseUrl }),
+      /^Unknown corridor\. Valid corridors: I-70, US-6, US-285, US-40, CO-119, CO-72, US-24\.$/,
+    );
+    assertToolErrorContract(
+      await handleMcpRequest({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'get_ski_departure', arguments: { resort: 'breck', arrive_by: 'noonish' } } }, { baseUrl }),
+      /^Invalid arrive_by:/,
+    );
+    assertToolErrorContract(
+      await handleMcpRequest({ jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'get_ski_departure', arguments: { resort: 'breck', time_of_day: 'midnight' } } }, { baseUrl }),
+      /^Invalid time_of_day:/,
+    );
+    assertToolErrorContract(
+      await handleMcpRequest({ jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'get_ski_departure', arguments: { resort: 'breck', confidence_level: 'yolo' } } }, { baseUrl }),
+      /^Invalid confidence_level:/,
+    );
+    assertToolErrorContract(
+      await handleMcpRequest({ jsonrpc: '2.0', id: 15, method: 'tools/call', params: { name: 'compare_resorts', arguments: { pass: 'mountain_collective' } } }, { baseUrl }),
+      /^Invalid pass:/,
+    );
+    assertToolErrorContract(
+      await handleMcpRequest({ jsonrpc: '2.0', id: 16, method: 'tools/call', params: { name: 'compare_resorts', arguments: { sort_by: 'powder' } } }, { baseUrl }),
+      /^Invalid sort_by:/,
+    );
+    assertToolErrorContract(
+      await handleMcpRequest({ jsonrpc: '2.0', id: 17, method: 'tools/call', params: { name: 'get_accuracy_receipts', arguments: { detail: 'verbose' } } }, { baseUrl }),
+      /^Invalid detail:/,
+    );
+    assertToolErrorContract(
+      await handleMcpRequest({ jsonrpc: '2.0', id: 18, method: 'tools/call', params: { name: 'get_accuracy_receipts', arguments: { limit: 0 } } }, { baseUrl }),
+      /^Invalid limit:/,
+    );
 
-    // 7. Formatted resort names, corridor normalization, ISO timestamp dates, and origin_fallback transparency
+    // 7. Formatted resort names & hub aliases
     assert.equal(resolveMcpResortSlug('Breckenridge, CO'), 'breck');
     assert.equal(resolveMcpResortSlug('Winter Park Ski Resort'), 'wp');
+    assert.equal(resolveMcpResortSlug('Mary Jane'), 'wp');
     assert.equal(resolveMcpResortSlug('Arapahoe Basin Ski Area'), 'abasin');
-
-    const nycOrigin = await handleMcpRequest(
-      {
-        jsonrpc: '2.0',
-        id: 11,
-        method: 'tools/call',
-        params: {
-          name: 'get_ski_departure',
-          arguments: { resort: 'Breckenridge, CO', origin: 'New York, NY', date: '2026-12-06T08:00:00Z' },
-        },
-      },
-      { baseUrl },
-    );
-    assert.equal(nycOrigin.result.isError, false);
-    assert.equal(nycOrigin.result.structuredContent.origin.zone_geohash, '9xj64f');
-    assert.equal(nycOrigin.result.structuredContent.origin_fallback, true);
-    assert.match(nycOrigin.result.structuredContent.origin_note, /outside Colorado coverage/i);
 
     const coHubOrigin = await handleMcpRequest(
       {
         jsonrpc: '2.0',
-        id: 12,
+        id: 19,
         method: 'tools/call',
         params: {
           name: 'get_ski_departure',
-          arguments: { resort: 'breck', origin: 'Denver, CO', direction: 'going_up' },
+          arguments: { resort: 'breck', origin: 'Denver, CO', direction: 'going_up', date: '2026-12-06T08:00:00Z' },
         },
       },
       { baseUrl },
     );
-    assert.equal(coHubOrigin.result.isError, false);
-    assert.equal(coHubOrigin.result.structuredContent.origin_fallback, false);
-    assert.equal(coHubOrigin.result.structuredContent.origin_note, null);
-
-    const corridorNorm = await handleMcpRequest(
-      {
-        jsonrpc: '2.0',
-        id: 13,
-        method: 'tools/call',
-        params: { name: 'get_corridor_status', arguments: { corridor: 'i70' } },
-      },
-      { baseUrl },
-    );
-    assert.deepEqual(Object.keys(corridorNorm.result.structuredContent.corridors), ['I-70']);
+    const scHub = assertToolResultContract('get_ski_departure', coHubOrigin);
+    assert.equal(scHub.origin_fallback, false);
+    assert.equal(scHub.origin_note, null);
+    assert.equal(scHub.date_fallback, false);
+    assert.equal(scHub.direction_fallback, false);
   } finally {
     server.close();
   }
 });
 
 test('MCP handles upstream timeouts, corrupt JSON, empty feeds, and worker payload/batch limits gracefully', async () => {
-  // 1. Upstream timeout returns clean isError message (never hangs or throws)
+  // 1. Upstream timeout returns clean isError message
   const slowFetch = (_url, init) =>
     new Promise((_resolve, reject) => {
       init?.signal?.addEventListener('abort', () => {
@@ -382,8 +1147,7 @@ test('MCP handles upstream timeouts, corrupt JSON, empty feeds, and worker paylo
     { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_resorts', arguments: {} } },
     { baseUrl: 'https://drive.ski', fetchImpl: slowFetch, timeoutMs: 25 },
   );
-  assert.equal(timeoutReply.result.isError, true);
-  assert.match(timeoutReply.result.content[0].text, /^Upstream timeout for api\/v1\/index\.json$/);
+  assertToolErrorContract(timeoutReply, /^Upstream timeout for api\/v1\/index\.json$/);
 
   // 2. Upstream HTML 200 (invalid JSON) returns clean isError message
   const htmlFetch = async () => new Response('<html>502</html>', { status: 200 });
@@ -391,18 +1155,16 @@ test('MCP handles upstream timeouts, corrupt JSON, empty feeds, and worker paylo
     { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_resorts', arguments: {} } },
     { baseUrl: 'https://drive.ski', fetchImpl: htmlFetch },
   );
-  assert.equal(badJsonReply.result.isError, true);
-  assert.match(badJsonReply.result.content[0].text, /^Upstream invalid JSON for api\/v1\/index\.json$/);
+  assertToolErrorContract(badJsonReply, /^Upstream invalid JSON for api\/v1\/index\.json$/);
 
-  // 3. Empty route_days feed returns clean model_unavailable error instead of TypeError on dayMeta.date
+  // 3. Empty route_days feed returns clean model_unavailable error
   const emptyFeedFetch = async () =>
     new Response(JSON.stringify({ resort: { slug: 'breck', name: 'Breckenridge' }, route_days: [] }), { status: 200 });
   const emptyFeedReply = await handleMcpRequest(
     { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_ski_departure', arguments: { resort: 'breck' } } },
     { baseUrl: 'https://drive.ski', fetchImpl: emptyFeedFetch },
   );
-  assert.equal(emptyFeedReply.result.isError, true);
-  assert.match(emptyFeedReply.result.content[0].text, /^Unable to build departure model for breck$/);
+  assertToolErrorContract(emptyFeedReply, /^Unable to build departure model for breck$/);
 
   // 4. Standalone mcp/worker.mjs enforces empty-batch, max-batch, and streaming byte limits
   const emptyBatch = await worker.fetch(
@@ -426,7 +1188,6 @@ test('MCP handles upstream timeouts, corrupt JSON, empty feeds, and worker paylo
   assert.equal(overBatch.status, 400);
   assert.equal((await overBatch.json()).error.code, -32600);
 
-  // Streaming body > MAX_MCP_BYTES without Content-Length -> 413
   const oversizedStream = new ReadableStream({
     start(controller) {
       const chunk = new Uint8Array(16 * 1024).fill(65);
@@ -446,4 +1207,5 @@ test('MCP handles upstream timeouts, corrupt JSON, empty feeds, and worker paylo
   );
   assert.equal(overBytes.status, 413);
   assert.equal((await overBytes.json()).error.code, -32600);
+  assert.equal(TOOL_DEFINITIONS.length, 5);
 });

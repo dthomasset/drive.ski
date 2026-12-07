@@ -39,7 +39,43 @@ const GOLDEN_EB_MAX_WINDOW_DELAY_MIN = 25;
 const GOLDEN_MIN_WINDOW_SPAN_H = 0.5;
 const GOLDEN_MIN_SPLIT_GAP_H = 0.75;
 
+const STRATEGY_LABELS = {
+  first_chair: 'First chair',
+  relaxed_morning: 'Relaxed morning',
+  beat_the_rush: 'Beat the rush',
+  after_last_chair: 'After last chair',
+  apres_dinner_wait: 'Apres dinner wait',
+  early_afternoon: 'Early afternoon',
+  evening_drive: 'Evening drive',
+};
+
 export const STORM_SPREAD_THRESHOLD_S = 1200;
+
+export function formatDurationHuman(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '--';
+  const totalMin = Math.max(1, Math.round(seconds / 60));
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return h === 0 ? `${m}m` : `${h}h${String(m).padStart(2, '0')}m`;
+}
+
+export function formatHourParts(hour) {
+  if (!Number.isFinite(hour)) return { main: '--:--', ampm: '', short: '--' };
+  const h24 = ((Math.round(hour) % 24) + 24) % 24;
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return { main: `${h12}:00`, ampm, short: `${h12}${h24 >= 12 ? 'p' : 'a'}` };
+}
+
+export function formatDecimalClock(hourFloat) {
+  if (!Number.isFinite(hourFloat)) return null;
+  const totalMin = ((Math.round(hourFloat * 60) % 1440) + 1440) % 1440;
+  const h24 = Math.floor(totalMin / 60);
+  const min = totalMin % 60;
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(min).padStart(2, '0')} ${ampm}`;
+}
 
 export function resolveReliabilityTier(rel, confidence = 50) {
   if (typeof rel === 'string') {
@@ -394,4 +430,261 @@ export function resolveDefaultActiveHour(vm) {
     }
   }
   return vm.bestHour ?? openUpcoming[0].hour;
+}
+
+export function wbCost(entry, openHr) {
+  const arrHr = entry.hour + entry.durationS / 3600;
+  const early = Math.max(0, openHr - 1.0 - arrHr);
+  const late = Math.max(0, arrHr - (openHr + 0.5));
+  return entry.durationS + early * 3600 * 0.65 + late * 3600 * 0.45;
+}
+
+export function ebCost(entry, closeHr) {
+  const early = Math.max(0, closeHr - 0.5 - entry.hour);
+  const wait = Math.max(0, entry.hour - (closeHr + 0.5));
+  return entry.durationS + early * 3600 * 0.25 + wait * 3600 * 0.40;
+}
+
+export function strategyLabel(key) {
+  return STRATEGY_LABELS[key] || String(key || '').replace(/_/g, ' ');
+}
+
+function makeOption(key, entry, extra = {}) {
+  const start = formatHourParts(entry.hour);
+  const end = formatHourParts(entry.hour + 1);
+  return {
+    key,
+    label: STRATEGY_LABELS[key] || key,
+    hour: entry.hour,
+    window: `${start.main} ${start.ampm} - ${end.main} ${end.ampm}`,
+    durationHuman: entry.durationHuman,
+    delayMin: entry.delayMin,
+    route: entry.route,
+    savesMin: extra.savesMin ?? null,
+  };
+}
+
+export function selectSkiDayWindow(hourly, { dir, liftOpen, liftClose, hasEveningTown, isToday }) {
+  const openHr = parseLiftClockHour(liftOpen, 8.5);
+  const closeHr = parseLiftClockHour(liftClose, 16.0);
+  const upcoming = isToday ? hourly.filter((e) => !e.past) : hourly.slice();
+
+  if (dir === 'wb') {
+    const viable = upcoming.filter((e) => e.hour + e.durationS / 3600 <= closeHr - 2.0);
+    if (viable.length === 0) return { best: null, pastWindow: isToday, options: [] };
+    const openPool = viable.filter((e) => !e.closed);
+    const pool = openPool.length > 0 ? openPool : viable;
+    const best = pool.reduce((a, b) => (wbCost(b, openHr) < wbCost(a, openHr) ? b : a));
+
+    const options = [];
+    const fcPool = pool.filter((e) => e.hour + e.durationS / 3600 <= openHr + 0.25);
+    const fc = fcPool.length > 0 ? fcPool.reduce((a, b) => (wbCost(b, openHr) < wbCost(a, openHr) ? b : a)) : null;
+    if (fc) options.push(makeOption('first_chair', fc));
+    const latePool = pool.filter((e) => e.hour >= 8);
+    if (latePool.length > 0) {
+      const lm = latePool.reduce((a, b) => (b.durationS < a.durationS ? b : a));
+      if (!fc || lm.hour !== fc.hour) options.push(makeOption('relaxed_morning', lm));
+    }
+    return { best, pastWindow: false, options };
+  }
+
+  const maxPrimaryHr = hasEveningTown ? 17 : 16;
+  let primary = upcoming.filter((e) => e.hour >= 13 && e.hour <= maxPrimaryHr);
+  if (primary.length === 0 && isToday && hasEveningTown) {
+    primary = upcoming.filter((e) => e.hour === 18 || e.hour === 19);
+  }
+  if (primary.length === 0) return { best: null, pastWindow: isToday, options: [] };
+
+  const openPrimary = primary.filter((e) => !e.closed);
+  const pool = openPrimary.length > 0 ? openPrimary : primary;
+  const best = pool.reduce((a, b) => (ebCost(b, closeHr) < ebCost(a, closeHr) ? b : a));
+
+  const options = [];
+  const closeSlotHr = Math.min(16, Math.max(15, Math.floor(closeHr)));
+  const afterClose = pool.find((e) => e.hour === closeSlotHr) || null;
+  if (afterClose) options.push(makeOption('after_last_chair', afterClose));
+
+  const early = pool.filter((e) => e.hour === 13 || e.hour === 14);
+  if (early.length > 0) {
+    const beat = early.reduce((a, b) => (b.durationS < a.durationS ? b : a));
+    if (!afterClose || afterClose.durationS - beat.durationS >= 900) {
+      options.push(makeOption('beat_the_rush', beat));
+    }
+  }
+  if (hasEveningTown && afterClose) {
+    const apresPool = upcoming.filter((e) => (e.hour === 18 || e.hour === 19) && !e.closed);
+    if (apresPool.length > 0) {
+      const apres = apresPool.reduce((a, b) => (b.durationS < a.durationS ? b : a));
+      if (afterClose.durationS - apres.durationS >= 1200) {
+        options.push(makeOption('apres_dinner_wait', apres, { savesMin: Math.round((afterClose.durationS - apres.durationS) / 60) }));
+      }
+    }
+  }
+  return { best, pastWindow: false, options };
+}
+
+export function selectAfternoonEveningWindow(hourly, { dir, hasEveningTown, isToday }) {
+  const upcoming = isToday ? hourly.filter((e) => !e.past) : hourly.slice();
+  if (upcoming.length === 0) return { best: null, pastWindow: isToday, options: [] };
+  const openPool = upcoming.filter((e) => !e.closed);
+  const pool = openPool.length > 0 ? openPool : upcoming;
+  const best = pool.reduce((a, b) => (b.durationS < a.durationS ? b : a));
+
+  const options = [];
+  if (dir === 'wb') {
+    const earlyAft = pool.filter((e) => e.hour >= 12 && e.hour <= 15);
+    if (earlyAft.length > 0) {
+      options.push(makeOption('early_afternoon', earlyAft.reduce((a, b) => (b.durationS < a.durationS ? b : a))));
+    }
+    const eve = pool.filter((e) => e.hour >= 17 && e.hour <= 20);
+    if (eve.length > 0) {
+      const pick = eve.reduce((a, b) => (b.durationS < a.durationS ? b : a));
+      if (!options[0] || pick.hour !== options[0].hour) options.push(makeOption('evening_drive', pick));
+    }
+  } else {
+    const at4 = pool.find((e) => e.hour === 16) || null;
+    if (at4) options.push(makeOption('after_last_chair', at4));
+    if (hasEveningTown) {
+      const eve = pool.filter((e) => e.hour >= 18 && !e.closed);
+      if (eve.length > 0) {
+        const pick = eve.reduce((a, b) => (b.durationS < a.durationS ? b : a));
+        const saves = at4 && at4.durationS - pick.durationS >= 900
+          ? Math.round((at4.durationS - pick.durationS) / 60)
+          : null;
+        if (!at4 || pick.hour !== at4.hour) options.push(makeOption('apres_dinner_wait', pick, { savesMin: saves }));
+      }
+    }
+  }
+  return { best, pastWindow: false, options };
+}
+
+export function mergeRouteBlocks(baseDirRoutes, extDirRoutes, baseMinHour = -Infinity) {
+  const gwIds = new Set([...Object.keys(baseDirRoutes || {}), ...Object.keys(extDirRoutes || {})]);
+  if (gwIds.size === 0) return null;
+  const merged = {};
+  for (const gwId of gwIds) {
+    const b = baseDirRoutes?.[gwId];
+    const e = extDirRoutes?.[gwId];
+    const byH = new Map();
+    for (const row of b?.hours || []) {
+      if (Number.isFinite(row?.h) && row.h >= baseMinHour) byH.set(row.h, row);
+    }
+    for (const row of e?.hours || []) {
+      if (Number.isFinite(row?.h) && !byH.has(row.h)) byH.set(row.h, row);
+    }
+    const hours = [...byH.entries()].sort((a, bPair) => a[0] - bPair[0]).map((pair) => pair[1]);
+    if (hours.length > 0) {
+      merged[gwId] = { route: b?.route || e?.route || '', dist_m: b?.dist_m ?? e?.dist_m ?? 0, hours };
+    }
+  }
+  return Object.keys(merged).length > 0 ? merged : null;
+}
+
+export function solveArriveBy(hourly, { arriveByHour, confidenceLevel = 'typical' } = {}) {
+  const mode = confidenceLevel === 'conservative' ? 'conservative' : 'typical';
+  const targetClock = Number.isFinite(arriveByHour) ? formatDecimalClock(arriveByHour) : null;
+  const emptyRes = (note) => ({
+    target_arrival: targetClock,
+    confidence_level: mode,
+    feasible: false,
+    leave_by_hour: null,
+    leave_by_clock: null,
+    expected_duration_s: null,
+    expected_duration_human: null,
+    expected_arrival: null,
+    p90_arrival: null,
+    route: null,
+    buffer_min: null,
+    note,
+  });
+  if (!Array.isArray(hourly) || hourly.length === 0 || !Number.isFinite(arriveByHour)) {
+    return emptyRes('No departure curve available to compute an arrive-by time.');
+  }
+
+  const eligible = hourly
+    .filter((e) => e && !e.past && !e.closed && Number.isFinite(e.durationS))
+    .slice()
+    .sort((a, b) => a.hour - b.hour);
+  if (eligible.length === 0) {
+    return emptyRes('All departure slots in this window are closed or already past.');
+  }
+
+  const p90Of = (slot) =>
+    Number.isFinite(slot.s2HiS) ? slot.s2HiS : Number.isFinite(slot.hiS) ? slot.hiS : slot.durationS;
+
+  const samples = [];
+  for (let i = 0; i < eligible.length; i += 1) {
+    const a = eligible[i];
+    const aTyp = a.durationS;
+    const aP90 = Math.max(aTyp, p90Of(a));
+    const b = eligible[i + 1];
+    if (b && b.hour === a.hour + 1) {
+      const bTyp = b.durationS;
+      const bP90 = Math.max(bTyp, p90Of(b));
+      for (let k = 0; k < 4; k += 1) {
+        const f = k / 4;
+        samples.push({
+          depHr: a.hour + f,
+          typS: Math.round(aTyp + (bTyp - aTyp) * f),
+          p90S: Math.round(aP90 + (bP90 - aP90) * f),
+          route: f < 0.5 ? a.route || '' : b.route || '',
+        });
+      }
+    } else {
+      samples.push({ depHr: a.hour, typS: Math.round(aTyp), p90S: Math.round(aP90), route: a.route || '' });
+    }
+  }
+
+  let best = null;
+  for (const s of samples) {
+    const evalS = mode === 'conservative' ? s.p90S : s.typS;
+    if (s.depHr + evalS / 3600 <= arriveByHour + 1e-9) best = s;
+  }
+
+  if (!best) {
+    const first = samples[0];
+    const firstEvalS = mode === 'conservative' ? first.p90S : first.typS;
+    const earliestArrClock = formatDecimalClock(first.depHr + firstEvalS / 3600);
+    return {
+      ...emptyRes(
+        `Target arrival ${targetClock} (${mode}) is unreachable within this window; earliest open departure at ${formatDecimalClock(first.depHr)} arrives around ${earliestArrClock}.`,
+      ),
+      expected_duration_s: first.typS,
+      expected_duration_human: formatDurationHuman(first.typS),
+      expected_arrival: formatDecimalClock(first.depHr + first.typS / 3600),
+      p90_arrival: formatDecimalClock(first.depHr + first.p90S / 3600),
+      route: first.route || null,
+    };
+  }
+
+  const typArrHr = best.depHr + best.typS / 3600;
+  const p90ArrHr = best.depHr + best.p90S / 3600;
+  const evalArrHr = mode === 'conservative' ? p90ArrHr : typArrHr;
+  const bufferMin = Math.max(0, Math.round((arriveByHour - evalArrHr) * 60));
+  const isLastSample = best === samples[samples.length - 1];
+  let note;
+  if (isLastSample && arriveByHour - evalArrHr >= 1.5) {
+    note = 'Latest departure slot in this window; pass time_of_day="afternoon_evening" or "all" for later departure hours.';
+  } else if (mode === 'conservative') {
+    note = 'Includes P90 uncertainty buffer to meet target arrival under slower-than-typical conditions.';
+  } else if (p90ArrHr > arriveByHour + 1e-9) {
+    note = 'Meets target on typical forecast; P90 arrival may run later. Use confidence_level="conservative" for P90 buffer.';
+  } else {
+    note = 'Meets target arrival on both typical and P90 estimates.';
+  }
+
+  return {
+    target_arrival: targetClock,
+    confidence_level: mode,
+    feasible: true,
+    leave_by_hour: Number(best.depHr.toFixed(2)),
+    leave_by_clock: formatDecimalClock(best.depHr),
+    expected_duration_s: best.typS,
+    expected_duration_human: formatDurationHuman(best.typS),
+    expected_arrival: formatDecimalClock(typArrHr),
+    p90_arrival: formatDecimalClock(p90ArrHr),
+    route: best.route || null,
+    buffer_min: bufferMin,
+    note,
+  };
 }

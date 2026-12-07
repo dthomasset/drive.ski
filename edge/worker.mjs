@@ -11,12 +11,14 @@
  *                       zero buffering and zero D1 writes).
  */
 
+import { protocolHeadersForPost, readBoundedText } from '../mcp/http.mjs';
 import {
   MAX_MCP_BATCH,
   MAX_MCP_BYTES,
   SERVER_INFO,
   TOOL_DEFINITIONS,
   handleMcpRequest,
+  negotiateProtocolVersion,
 } from '../mcp/tools.mjs';
 import {
   MAX_BEACON_BYTES,
@@ -34,7 +36,7 @@ const MCP_CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version',
-  'Access-Control-Expose-Headers': 'Mcp-Session-Id',
+  'Access-Control-Expose-Headers': 'Mcp-Session-Id, MCP-Protocol-Version',
 };
 
 const BASE_SECURITY_HEADERS = {
@@ -50,8 +52,6 @@ const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 const MAX_MCP_CACHE_ENTRIES = 16;
 const DEFAULT_MCP_CACHE_TTL_MS = 60_000;
 const STATIC_API_LONG_TTL_PATHS = new Set(['/api/v1/feeders.json', '/api/v1/places.json']);
-const TEXT_DECODER = new TextDecoder();
-const TEXT_ENCODER = new TextEncoder();
 
 const PASSTHROUGH_EXACT_PATHS = new Set([
   '/',
@@ -106,49 +106,6 @@ function isHtmlPathOrResponse(pathname, response) {
   const ct = String(response?.headers?.get('Content-Type') || '').toLowerCase();
   if (ct.includes('text/html')) return true;
   return HTML_PASSTHROUGH_PATHS.has(pathname) || pathname === '/blog' || (pathname.startsWith('/blog/') && pathname.endsWith('.html'));
-}
-
-async function readBoundedText(request, maxBytes) {
-  const declaredLen = Number(request.headers.get('Content-Length') || 0);
-  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
-    return { ok: false, status: 413, text: '' };
-  }
-  if (request.body && typeof request.body.getReader === 'function') {
-    const reader = request.body.getReader();
-    const chunks = [];
-    let total = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value) continue;
-        total += value.byteLength;
-        if (total > maxBytes) {
-          reader.cancel().catch(() => {});
-          return { ok: false, status: 413, text: '' };
-        }
-        chunks.push(value);
-      }
-      const merged = new Uint8Array(total);
-      let offset = 0;
-      for (const c of chunks) {
-        merged.set(c, offset);
-        offset += c.byteLength;
-      }
-      return { ok: true, status: 200, text: TEXT_DECODER.decode(merged) };
-    } catch {
-      return { ok: false, status: 400, text: '' };
-    }
-  }
-  try {
-    const text = await request.text();
-    if (TEXT_ENCODER.encode(text).byteLength > maxBytes) {
-      return { ok: false, status: 413, text: '' };
-    }
-    return { ok: true, status: 200, text };
-  } catch {
-    return { ok: false, status: 400, text: '' };
-  }
 }
 
 function beaconHeaders(allowedOrigin, isHttps = true) {
@@ -394,10 +351,11 @@ async function handleMcp(request, env, ctx, fetchImpl, nowMs, startedAt, { mcpCa
     if (!isInternalProbe) {
       scheduleFailOpenWork(env, ctx, () => buildMcpEvents(request, body, replies, status, nowMs, { env, durationMs }));
     }
-    if (replies.length === 0) return new Response(null, { status: 202, headers: { 'Cache-Control': 'no-store', ...baseHeaders } });
+    const protoHdr = protocolHeadersForPost(request, replies, negotiateProtocolVersion);
+    if (replies.length === 0) return new Response(null, { status: 202, headers: { 'Cache-Control': 'no-store', ...baseHeaders, ...protoHdr } });
     return new Response(JSON.stringify(replies), {
       status: 200,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...baseHeaders },
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...baseHeaders, ...protoHdr },
     });
   }
 
@@ -407,10 +365,11 @@ async function handleMcp(request, env, ctx, fetchImpl, nowMs, startedAt, { mcpCa
   if (!isInternalProbe) {
     scheduleFailOpenWork(env, ctx, () => buildMcpEvents(request, body, reply, status, nowMs, { env, durationMs }));
   }
-  if (reply === null) return new Response(null, { status: 202, headers: { 'Cache-Control': 'no-store', ...baseHeaders } });
+  const protoHdr = protocolHeadersForPost(request, reply, negotiateProtocolVersion);
+  if (reply === null) return new Response(null, { status: 202, headers: { 'Cache-Control': 'no-store', ...baseHeaders, ...protoHdr } });
   return new Response(JSON.stringify(reply), {
     status: 200,
-    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...baseHeaders },
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...baseHeaders, ...protoHdr },
   });
 }
 

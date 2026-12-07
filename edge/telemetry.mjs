@@ -74,6 +74,8 @@ const MAX_BEACON_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const CANONICAL_API_EXACT_PATHS = new Set([
   '/api/v1/index.json',
   '/api/v1/corridor.json',
+  '/api/v1/live.json',
+  '/api/v1/compare.json',
   '/api/v1/feeders.json',
   '/api/v1/places.json',
   '/api/v1/receipts.json',
@@ -430,23 +432,21 @@ export function classifyMcpError(reply) {
   }
   if (!reply.result?.isError) return null;
   const msg = String(reply.result?.content?.[0]?.text || '');
-  if (/^Unknown resort\b/i.test(msg)) {
-    return { httpStatus: 400, errorKind: 'mcp_client_error', errorName: 'invalid_resort' };
-  }
-  if (/^Unknown tool:/i.test(msg)) {
-    return { httpStatus: 400, errorKind: 'mcp_client_error', errorName: 'unknown_tool' };
-  }
-  if (/^Upstream timeout\b/i.test(msg)) {
-    return { httpStatus: 504, errorKind: 'mcp_upstream_error', errorName: 'upstream_timeout' };
-  }
-  if (/^Upstream HTTP \d+/i.test(msg)) {
-    return { httpStatus: 502, errorKind: 'mcp_upstream_error', errorName: 'upstream_http' };
-  }
-  if (/^Upstream (?:fetch error|invalid JSON)\b/i.test(msg)) {
-    return { httpStatus: 502, errorKind: 'mcp_upstream_error', errorName: 'upstream_fetch' };
-  }
-  if (/^Unable to build departure model\b/i.test(msg)) {
-    return { httpStatus: 500, errorKind: 'mcp_server_error', errorName: 'model_unavailable' };
+  const toolErrorRules = [
+    [/^Unknown resort\b/i, 400, 'mcp_client_error', 'invalid_resort'],
+    [/^Unknown corridor\b/i, 400, 'mcp_client_error', 'invalid_corridor'],
+    [/^Invalid arrive_by\b/i, 400, 'mcp_client_error', 'invalid_arrive_by'],
+    [/^Invalid pass\b/i, 400, 'mcp_client_error', 'invalid_pass'],
+    [/^Invalid detail\b/i, 400, 'mcp_client_error', 'invalid_detail'],
+    [/^Invalid (?:time_of_day|confidence_level|sort_by|limit|resorts)\b/i, 400, 'mcp_client_error', 'invalid_param'],
+    [/^Unknown tool:/i, 400, 'mcp_client_error', 'unknown_tool'],
+    [/^Upstream timeout\b/i, 504, 'mcp_upstream_error', 'upstream_timeout'],
+    [/^Upstream HTTP \d+/i, 502, 'mcp_upstream_error', 'upstream_http'],
+    [/^Upstream (?:fetch error|invalid JSON)\b/i, 502, 'mcp_upstream_error', 'upstream_fetch'],
+    [/^Unable to (?:build departure model|build resort comparison|interpolate Front Range feeder grid)\b/i, 500, 'mcp_server_error', 'model_unavailable'],
+  ];
+  for (const [rx, httpStatus, errorKind, errorName] of toolErrorRules) {
+    if (rx.test(msg)) return { httpStatus, errorKind, errorName };
   }
   return { httpStatus: 500, errorKind: 'mcp_server_error', errorName: 'unclassified' };
 }
@@ -749,7 +749,7 @@ export async function buildMcpEvents(request, parsedBody, rpcReplies, httpStatus
       if (resort) props.resort = resort;
       const dir = normalizeDirection(args.direction);
       if (dir) props.dir = dir;
-      if (toolParamName === 'get_ski_departure') {
+      if (toolParamName === 'get_ski_departure' || toolParamName === 'compare_resorts') {
         const safeOrigin = classifySafeMcpOrigin(args.origin);
         if (safeOrigin.origin_hub_id) props.origin_hub_id = safeOrigin.origin_hub_id;
         if (safeOrigin.origin_zone) props.origin_zone = safeOrigin.origin_zone;
@@ -757,10 +757,14 @@ export async function buildMcpEvents(request, parsedBody, rpcReplies, httpStatus
       const sc = !errInfo && reply?.result?.structuredContent && typeof reply.result.structuredContent === 'object'
         ? reply.result.structuredContent
         : null;
-      const targetDate = clipStr(args.date || sc?.date, 16);
+      const argIsoDate = /^\d{4}-\d{2}-\d{2}$/.test(String(args.date || '').trim())
+        ? String(args.date).trim()
+        : null;
+      const targetDate = clipStr(argIsoDate || sc?.date, 16);
       if (targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
         props.target_date = targetDate;
-        const lead = computeLeadMetricsEdge(targetDate, sc?.best_hour, nowMs);
+        const bestHr = sc?.best_hour ?? sc?.resorts?.[0]?.best_hour;
+        const lead = computeLeadMetricsEdge(targetDate, bestHr, nowMs);
         if (lead.lead_s !== null) props.lead_s = lead.lead_s;
         if (lead.lead_bucket) props.lead_bucket = lead.lead_bucket;
       }

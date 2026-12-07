@@ -1,13 +1,14 @@
 {
-  "protocolVersion": "2025-03-26",
+  "protocolVersion": "2025-06-18",
+  "supportedProtocolVersions": ["2025-06-18", "2025-03-26"],
   "serverInfo": {
     "name": "drive-ski",
-    "version": "2.0.1"
+    "version": "2.1.0"
   },
   "tools": [
     {
       "name": "get_ski_departure",
-      "description": "Compute the best departure or return time, hourly drive-time curve, route, and drive.ski short_url for 10 Colorado ski resorts. Include short_url in replies so drivers can view the curve.",
+      "description": "Compute the best departure or return time, arrive-by recommendation, hourly P10/P90 drive-time curve, multi-gateway route, live corridor controls, parking context, and drive.ski short_url for 10 Colorado ski resorts. Include short_url in replies so drivers can inspect the curve.",
       "annotations": {
         "title": "Get Colorado Ski Departure Timing",
         "readOnlyHint": true,
@@ -20,7 +21,7 @@
         "properties": {
           "resort": {
             "type": "string",
-            "description": "Resort slug or name (breck, keystone, copper, vail, bc, abasin, loveland, wp, eldora, steamboat)."
+            "description": "Resort slug or name. Canonical slugs: breck, keystone, copper, vail, bc, abasin, loveland, wp, eldora, steamboat (aliases like Breckenridge or Mary Jane are accepted)."
           },
           "origin": {
             "type": "string",
@@ -33,15 +34,500 @@
           },
           "date": {
             "type": "string",
-            "description": "Optional YYYY-MM-DD within the 8-day forecast window."
+            "description": "Optional YYYY-MM-DD (or ISO timestamp), today, or tomorrow within the 8-day forecast window."
+          },
+          "arrive_by": {
+            "type": "string",
+            "description": "Optional target arrival clock time, e.g. '08:30', '8:30 AM', or '17:30'. Computes arrive_by_recommendation using 15-minute interpolation."
+          },
+          "confidence_level": {
+            "type": "string",
+            "enum": ["typical", "conservative"],
+            "description": "Buffer mode for arrive_by: typical (median forecast, default) or conservative (P90 upper bound)."
+          },
+          "time_of_day": {
+            "type": "string",
+            "enum": ["ski_day", "afternoon_evening", "all"],
+            "description": "Departure hour pool: ski_day (default), afternoon_evening (12-8 PM WB / 4-9 PM EB), or all."
           }
         },
         "required": ["resort"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "generated_at_utc",
+          "local_time",
+          "feed_age_s",
+          "is_stale",
+          "origin",
+          "origin_fallback",
+          "origin_note",
+          "resort",
+          "date",
+          "day_label",
+          "valid_dates",
+          "date_fallback",
+          "date_note",
+          "direction",
+          "direction_fallback",
+          "direction_note",
+          "time_of_day",
+          "verdict",
+          "past_window",
+          "best_hour",
+          "best_duration_s",
+          "best_duration_human",
+          "recommended_route",
+          "alt_route",
+          "alt_delta_min",
+          "reason",
+          "alert_headline",
+          "alert_tone",
+          "confidence_pct",
+          "adaptive_mode",
+          "arrive_by_recommendation",
+          "golden_windows",
+          "candidates_at_best_hour",
+          "strategy_options",
+          "traction_law_summary",
+          "chain_law_summary",
+          "mexl_status",
+          "parking",
+          "active_alerts",
+          "live_corridor",
+          "live_routes",
+          "hourly",
+          "short_url"
+        ],
+        "properties": {
+          "generated_at_utc": { "type": ["string", "null"] },
+          "local_time": { "type": ["string", "null"] },
+          "feed_age_s": { "type": ["integer", "null"] },
+          "is_stale": { "type": "boolean" },
+          "origin": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "zone_geohash", "hub_id"],
+            "properties": {
+              "label": { "type": "string" },
+              "zone_geohash": { "type": "string" },
+              "hub_id": { "type": "string" }
+            }
+          },
+          "origin_fallback": { "type": "boolean" },
+          "origin_note": { "type": ["string", "null"] },
+          "resort": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "slug",
+              "name",
+              "short",
+              "corridor_id",
+              "passes",
+              "pass_season",
+              "data_quality",
+              "public_telemetry_sources",
+              "caveat",
+              "escape_note",
+              "lift_open",
+              "lift_close",
+              "has_evening_town"
+            ],
+            "properties": {
+              "slug": { "type": "string" },
+              "name": { "type": "string" },
+              "short": { "type": "string" },
+              "corridor_id": { "type": ["string", "null"] },
+              "passes": { "type": "array", "items": { "type": "string" } },
+              "pass_season": { "type": ["string", "null"] },
+              "data_quality": { "type": "string" },
+              "public_telemetry_sources": { "type": "array", "items": { "type": "string" } },
+              "caveat": { "type": "string" },
+              "escape_note": { "type": "string" },
+              "lift_open": { "type": "string" },
+              "lift_close": { "type": "string" },
+              "has_evening_town": { "type": "boolean" }
+            }
+          },
+          "date": { "type": ["string", "null"] },
+          "day_label": { "type": ["string", "null"] },
+          "valid_dates": { "type": "array", "items": { "type": "string" } },
+          "date_fallback": { "type": "boolean" },
+          "date_note": { "type": ["string", "null"] },
+          "direction": { "type": "string", "enum": ["wb", "eb"] },
+          "direction_fallback": { "type": "boolean" },
+          "direction_note": { "type": ["string", "null"] },
+          "time_of_day": { "type": "string", "enum": ["ski_day", "afternoon_evening", "all"] },
+          "verdict": { "type": "string" },
+          "past_window": { "type": "boolean" },
+          "best_hour": { "type": ["integer", "null"] },
+          "best_duration_s": { "type": ["integer", "null"] },
+          "best_duration_human": { "type": ["string", "null"] },
+          "recommended_route": { "type": "string" },
+          "alt_route": { "type": ["string", "null"] },
+          "alt_delta_min": { "type": ["integer", "null"] },
+          "reason": { "type": "string" },
+          "alert_headline": { "type": "string" },
+          "alert_tone": { "type": "string" },
+          "confidence_pct": { "type": "integer" },
+          "adaptive_mode": { "type": "string" },
+          "arrive_by_recommendation": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": [
+              "target_arrival",
+              "confidence_level",
+              "feasible",
+              "leave_by_hour",
+              "leave_by_clock",
+              "expected_duration_s",
+              "expected_duration_human",
+              "expected_arrival",
+              "p90_arrival",
+              "route",
+              "buffer_min",
+              "note"
+            ],
+            "properties": {
+              "target_arrival": { "type": ["string", "null"] },
+              "confidence_level": { "type": "string", "enum": ["typical", "conservative"] },
+              "feasible": { "type": "boolean" },
+              "leave_by_hour": { "type": ["number", "null"] },
+              "leave_by_clock": { "type": ["string", "null"] },
+              "expected_duration_s": { "type": ["integer", "null"] },
+              "expected_duration_human": { "type": ["string", "null"] },
+              "expected_arrival": { "type": ["string", "null"] },
+              "p90_arrival": { "type": ["string", "null"] },
+              "route": { "type": ["string", "null"] },
+              "buffer_min": { "type": ["integer", "null"] },
+              "note": { "type": "string" }
+            }
+          },
+          "golden_windows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "label", "start_hour", "end_hour", "peak_hour", "start_clock", "end_clock"],
+              "properties": {
+                "kind": { "type": "string" },
+                "label": { "type": "string" },
+                "start_hour": { "type": "number" },
+                "end_hour": { "type": "number" },
+                "peak_hour": { "type": "number" },
+                "start_clock": { "type": ["string", "null"] },
+                "end_clock": { "type": ["string", "null"] }
+              }
+            }
+          },
+          "candidates_at_best_hour": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["route", "duration_s", "duration_human", "delta_min", "closed"],
+              "properties": {
+                "route": { "type": "string" },
+                "duration_s": { "type": "integer" },
+                "duration_human": { "type": "string" },
+                "delta_min": { "type": "integer" },
+                "closed": { "type": "boolean" }
+              }
+            }
+          },
+          "strategy_options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "label", "hour", "window", "duration_human", "delay_min", "route", "saves_min"],
+              "properties": {
+                "key": { "type": "string" },
+                "label": { "type": "string" },
+                "hour": { "type": ["integer", "null"] },
+                "window": { "type": "string" },
+                "duration_human": { "type": "string" },
+                "delay_min": { "type": "integer" },
+                "route": { "type": "string" },
+                "saves_min": { "type": ["integer", "null"] }
+              }
+            }
+          },
+          "traction_law_summary": { "type": ["string", "null"] },
+          "chain_law_summary": { "type": ["string", "null"] },
+          "mexl_status": { "type": ["string", "null"] },
+          "parking": { "type": ["object", "null"], "additionalProperties": true },
+          "active_alerts": {
+            "type": "array",
+            "items": { "type": "object", "additionalProperties": true }
+          },
+          "live_corridor": { "type": ["object", "null"], "additionalProperties": true },
+          "live_routes": {
+            "type": ["object", "null"],
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "corridor_id",
+                "label",
+                "status",
+                "has_closure",
+                "measured",
+                "source",
+                "mean_mph",
+                "min_mph",
+                "delay_min",
+                "road_condition",
+                "incident_count"
+              ],
+              "properties": {
+                "corridor_id": { "type": ["string", "null"] },
+                "label": { "type": "string" },
+                "status": { "type": "string" },
+                "has_closure": { "type": "boolean" },
+                "measured": { "type": "boolean" },
+                "source": { "type": "string" },
+                "mean_mph": { "type": ["number", "null"] },
+                "min_mph": { "type": ["number", "null"] },
+                "delay_min": { "type": "integer" },
+                "road_condition": { "type": "string" },
+                "incident_count": { "type": "integer" }
+              }
+            }
+          },
+          "hourly": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "hour",
+                "label",
+                "duration_s",
+                "duration_human",
+                "low_s",
+                "high_s",
+                "up_bound_min",
+                "down_bound_min",
+                "delay_min",
+                "reliability_tier",
+                "route",
+                "status",
+                "closed",
+                "snow_mm_h",
+                "temp_c",
+                "reason",
+                "delay_attribution",
+                "actual_s",
+                "past"
+              ],
+              "properties": {
+                "hour": { "type": "integer" },
+                "label": { "type": "string" },
+                "duration_s": { "type": "integer" },
+                "duration_human": { "type": "string" },
+                "low_s": { "type": ["integer", "null"] },
+                "high_s": { "type": ["integer", "null"] },
+                "up_bound_min": { "type": "integer" },
+                "down_bound_min": { "type": "integer" },
+                "delay_min": { "type": "integer" },
+                "reliability_tier": { "type": "string", "enum": ["high", "moderate", "low"] },
+                "route": { "type": "string" },
+                "status": { "type": "string" },
+                "closed": { "type": "boolean" },
+                "snow_mm_h": { "type": "number" },
+                "temp_c": { "type": ["number", "null"] },
+                "reason": { "type": "string" },
+                "delay_attribution": {
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "required": ["traffic_min", "weather_min", "live_min"],
+                  "properties": {
+                    "traffic_min": { "type": "number" },
+                    "weather_min": { "type": "number" },
+                    "live_min": { "type": "number" }
+                  }
+                },
+                "actual_s": { "type": ["integer", "null"] },
+                "past": { "type": "boolean" }
+              }
+            }
+          },
+          "short_url": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "compare_resorts",
+      "description": "Compare and rank door-to-door ski drive times, delays, confidence, pass access, and optional arrive-by leave times across Colorado resorts in one call.",
+      "annotations": {
+        "title": "Compare Colorado Ski Resorts",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin": {
+            "type": "string",
+            "description": "Front Range city/area, 5-digit CO ZIP, 6-char geohash, or lat/lon string; defaults to Denver."
+          },
+          "direction": {
+            "type": "string",
+            "enum": ["wb", "eb"],
+            "description": "wb = Going Up (default), eb = Going Home."
+          },
+          "date": {
+            "type": "string",
+            "description": "Optional YYYY-MM-DD (or ISO timestamp), today, or tomorrow within the 8-day forecast window."
+          },
+          "pass": {
+            "type": "string",
+            "enum": ["epic", "ikon", "independent"],
+            "description": "Optional season pass filter."
+          },
+          "resorts": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Optional subset of resort slugs or names to compare (e.g. ['breck', 'keystone', 'abasin'])."
+          },
+          "arrive_by": {
+            "type": "string",
+            "description": "Optional target arrival clock time, e.g. '08:30' or '8:30 AM'."
+          },
+          "time_of_day": {
+            "type": "string",
+            "enum": ["ski_day", "afternoon_evening", "all"],
+            "description": "Departure hour pool: ski_day (default), afternoon_evening, or all."
+          },
+          "confidence_level": {
+            "type": "string",
+            "enum": ["typical", "conservative"],
+            "description": "Buffer mode for arrive_by: typical (default) or conservative (P90)."
+          },
+          "sort_by": {
+            "type": "string",
+            "enum": ["duration", "delay", "confidence"],
+            "description": "Ranking key: duration (default, fastest first), delay (lowest delay first), or confidence (highest first)."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "generated_at_utc",
+          "local_time",
+          "pass_season",
+          "origin",
+          "origin_fallback",
+          "origin_note",
+          "date",
+          "day_label",
+          "valid_dates",
+          "date_fallback",
+          "date_note",
+          "direction",
+          "direction_fallback",
+          "direction_note",
+          "pass_filter",
+          "time_of_day",
+          "confidence_level",
+          "sort_by",
+          "arrive_by",
+          "resort_count",
+          "resorts"
+        ],
+        "properties": {
+          "generated_at_utc": { "type": ["string", "null"] },
+          "local_time": { "type": ["string", "null"] },
+          "pass_season": { "type": ["string", "null"] },
+          "origin": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "zone_geohash", "hub_id"],
+            "properties": {
+              "label": { "type": "string" },
+              "zone_geohash": { "type": "string" },
+              "hub_id": { "type": "string" }
+            }
+          },
+          "origin_fallback": { "type": "boolean" },
+          "origin_note": { "type": ["string", "null"] },
+          "date": { "type": ["string", "null"] },
+          "day_label": { "type": ["string", "null"] },
+          "valid_dates": { "type": "array", "items": { "type": "string" } },
+          "date_fallback": { "type": "boolean" },
+          "date_note": { "type": ["string", "null"] },
+          "direction": { "type": "string", "enum": ["wb", "eb"] },
+          "direction_fallback": { "type": "boolean" },
+          "direction_note": { "type": ["string", "null"] },
+          "pass_filter": { "type": ["string", "null"] },
+          "time_of_day": { "type": "string", "enum": ["ski_day", "afternoon_evening", "all"] },
+          "confidence_level": { "type": "string", "enum": ["typical", "conservative"] },
+          "sort_by": { "type": "string", "enum": ["duration", "delay", "confidence"] },
+          "arrive_by": { "type": ["string", "null"] },
+          "resort_count": { "type": "integer" },
+          "resorts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "rank",
+                "slug",
+                "name",
+                "passes",
+                "verdict",
+                "best_hour",
+                "best_duration_s",
+                "best_duration_human",
+                "low_s",
+                "high_s",
+                "delay_min",
+                "recommended_route",
+                "corridor_status",
+                "parking_live_status",
+                "data_quality",
+                "caveat",
+                "confidence_pct",
+                "arrive_by_leave_clock",
+                "short_url"
+              ],
+              "properties": {
+                "rank": { "type": "integer" },
+                "slug": { "type": "string" },
+                "name": { "type": "string" },
+                "passes": { "type": "array", "items": { "type": "string" } },
+                "verdict": { "type": "string" },
+                "best_hour": { "type": ["integer", "null"] },
+                "best_duration_s": { "type": ["integer", "null"] },
+                "best_duration_human": { "type": ["string", "null"] },
+                "low_s": { "type": ["integer", "null"] },
+                "high_s": { "type": ["integer", "null"] },
+                "delay_min": { "type": ["integer", "null"] },
+                "recommended_route": { "type": "string" },
+                "corridor_status": { "type": ["string", "null"] },
+                "parking_live_status": { "type": ["string", "null"] },
+                "data_quality": { "type": "string" },
+                "caveat": { "type": "string" },
+                "confidence_pct": { "type": "integer" },
+                "arrive_by_leave_clock": { "type": ["string", "null"] },
+                "short_url": { "type": "string" }
+              }
+            }
+          }
+        }
       }
     },
     {
       "name": "get_corridor_status",
-      "description": "Read live directional CDOT radar speeds, sensor coverage, closures, and active Colorado NWS winter alerts across all 7 mountain corridors from drive.ski.",
+      "description": "Read live directional CDOT radar speeds, sensor coverage, traction/chain laws, closures, parking VMS notices, and active Colorado NWS winter alerts across all 7 mountain corridors from drive.ski.",
       "annotations": {
         "title": "Get Live Colorado Corridor Status",
         "readOnlyHint": true,
@@ -54,14 +540,47 @@
         "properties": {
           "corridor": {
             "type": "string",
-            "description": "Optional corridor filter (I-70, US-6, US-285, US-40, CO-119, CO-72, US-24)."
+            "enum": ["I-70", "US-6", "US-285", "US-40", "CO-119", "CO-72", "US-24"],
+            "description": "Optional corridor filter. Omit to return all 7 corridors."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "generated_at_utc",
+          "local_time",
+          "corridor_filter",
+          "corridors",
+          "active_alerts",
+          "parking_vms"
+        ],
+        "properties": {
+          "generated_at_utc": { "type": ["string", "null"] },
+          "local_time": { "type": ["string", "null"] },
+          "corridor_filter": { "type": ["string", "null"] },
+          "corridors": {
+            "type": "object",
+            "additionalProperties": { "type": "object", "additionalProperties": true }
+          },
+          "active_alerts": {
+            "type": "array",
+            "items": { "type": "object", "additionalProperties": true }
+          },
+          "parking_vms": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": { "type": "object", "additionalProperties": true }
+            }
           }
         }
       }
     },
     {
       "name": "list_resorts",
-      "description": "List all 10 supported Colorado ski resorts on drive.ski with lift hours, resort type, data_quality provenance flags, and live corridor status.",
+      "description": "List all 10 supported Colorado ski resorts on drive.ski with pass affiliations, lift hours, resort type, parking status, data_quality provenance flags, and live corridor status.",
       "annotations": {
         "title": "List Supported Colorado Ski Resorts",
         "readOnlyHint": true,
@@ -72,11 +591,71 @@
       "inputSchema": {
         "type": "object",
         "properties": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "generated_at_utc",
+          "local_time",
+          "live_endpoint",
+          "compare_endpoint",
+          "resorts",
+          "hubs",
+          "corridor_status_summary"
+        ],
+        "properties": {
+          "generated_at_utc": { "type": ["string", "null"] },
+          "local_time": { "type": ["string", "null"] },
+          "live_endpoint": { "type": "string" },
+          "compare_endpoint": { "type": "string" },
+          "resorts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "slug",
+                "name",
+                "corridor_id",
+                "resort_type",
+                "lift_open",
+                "lift_close",
+                "data_quality",
+                "passes",
+                "pass_season",
+                "parking_status",
+                "endpoint"
+              ],
+              "properties": {
+                "slug": { "type": "string" },
+                "name": { "type": "string" },
+                "corridor_id": { "type": ["string", "null"] },
+                "resort_type": { "type": ["string", "null"] },
+                "lift_open": { "type": ["string", "null"] },
+                "lift_close": { "type": ["string", "null"] },
+                "data_quality": { "type": ["string", "null"] },
+                "passes": { "type": "array", "items": { "type": "string" } },
+                "pass_season": { "type": ["string", "null"] },
+                "parking_status": { "type": ["string", "null"] },
+                "endpoint": { "type": ["string", "null"] }
+              }
+            }
+          },
+          "hubs": {
+            "type": "array",
+            "items": { "type": "object", "additionalProperties": true }
+          },
+          "corridor_status_summary": {
+            "type": "object",
+            "additionalProperties": { "type": "object", "additionalProperties": true }
+          }
+        }
       }
     },
     {
       "name": "get_accuracy_receipts",
-      "description": "Fetch drive.ski self-graded forecast accuracy receipts (rolling MAE, within-15m hit rate, pending calls, and CDOT radar comparisons).",
+      "description": "Fetch drive.ski self-graded forecast accuracy receipts (rolling MAE, within-15m hit rate, closure scorecard, baseline benchmark, pending calls, and CDOT radar comparisons). Defaults to compact summary mode (<= 5 KB).",
       "annotations": {
         "title": "Get CDOT Radar Accuracy Receipts",
         "readOnlyHint": true,
@@ -86,7 +665,68 @@
       },
       "inputSchema": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "detail": {
+            "type": "string",
+            "enum": ["summary", "full"],
+            "description": "summary (default, <= 5 KB, omits hourly_postmortems) or full (includes hourly_postmortems and detailed postmortems)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Maximum graded receipts to return (default 5 for summary, 50 for full; max 50)."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "generated_at_utc",
+          "local_time",
+          "detail",
+          "limit",
+          "total_graded_count",
+          "total_hourly_postmortem_count",
+          "summary",
+          "horizon_summary",
+          "closure_scorecard",
+          "baseline_benchmark",
+          "self_improvement",
+          "daily_summaries",
+          "pending_calls",
+          "graded_receipts"
+        ],
+        "properties": {
+          "generated_at_utc": { "type": ["string", "null"] },
+          "local_time": { "type": ["string", "null"] },
+          "detail": { "type": "string", "enum": ["summary", "full"] },
+          "limit": { "type": "integer" },
+          "total_graded_count": { "type": "integer" },
+          "total_hourly_postmortem_count": { "type": "integer" },
+          "summary": { "type": "object", "additionalProperties": true },
+          "horizon_summary": { "type": "object", "additionalProperties": true },
+          "closure_scorecard": { "type": "object", "additionalProperties": true },
+          "baseline_benchmark": { "type": ["object", "null"], "additionalProperties": true },
+          "self_improvement": { "type": ["object", "null"], "additionalProperties": true },
+          "daily_summaries": {
+            "type": "array",
+            "items": { "type": "object", "additionalProperties": true }
+          },
+          "pending_calls": {
+            "type": "array",
+            "items": { "type": "object", "additionalProperties": true }
+          },
+          "graded_receipts": {
+            "type": "array",
+            "items": { "type": "object", "additionalProperties": true }
+          },
+          "hourly_postmortems": {
+            "type": "array",
+            "items": { "type": "object", "additionalProperties": true }
+          }
+        }
       }
     }
   ]
