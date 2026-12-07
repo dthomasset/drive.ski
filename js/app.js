@@ -552,8 +552,8 @@ function renderAll() {
       generatedAtUtc: vm.generatedAtUtc,
       localTime: vm.localTime,
     });
-    freshEl.textContent = fresh.text;
-    freshEl.classList.toggle('ds-fresh--stale', fresh.isStale);
+    freshEl.hidden = !fresh.isStale;
+    freshEl.textContent = fresh.isStale ? fresh.text : '';
   }
 
   const activeHour = state.selectedHour !== null ? state.selectedHour : resolveDefaultActiveHour(vm);
@@ -723,17 +723,6 @@ function wireControls() {
     return `https://drive.ski/${shortPath}`;
   };
 
-  document.getElementById('ds-copy-btn')?.addEventListener('click', async () => {
-    const url = getShareUrl();
-    analytics.track('link_shared', { ...buildTripProps(state.vm), share_method: 'copy_link' });
-    try {
-      await navigator.clipboard.writeText(url);
-      showToast('Copied anonymous link');
-    } catch {
-      showToast(url);
-    }
-  });
-
   document.getElementById('ds-share-btn')?.addEventListener('click', async () => {
     const url = getShareUrl();
     const vm = state.vm;
@@ -778,10 +767,15 @@ function wireControls() {
   bindAppLinkAndErrorTracking(analytics, () => buildTripProps(state.vm));
 
   const installBtn = document.getElementById('ds-install-btn');
+  const installSep = document.getElementById('ds-install-sep');
+  const setInstallVisible = (show) => {
+    if (installBtn) installBtn.hidden = !show;
+    if (installSep) installSep.hidden = !show;
+  };
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     state.deferredPrompt = e;
-    if (installBtn) installBtn.hidden = false;
+    setInstallVisible(true);
   });
   installBtn?.addEventListener('click', async () => {
     if (!state.deferredPrompt) return;
@@ -789,7 +783,7 @@ function wireControls() {
     const choice = await state.deferredPrompt.userChoice;
     analytics.track('pwa_installed', { outcome: choice?.outcome || 'unknown' });
     state.deferredPrompt = null;
-    installBtn.hidden = true;
+    setInstallVisible(false);
   });
 
   attachCurveScrub(document.getElementById('ds-wave-host'), () => state.curvePoints, selectHour);

@@ -70,39 +70,19 @@ html, body {
   color: var(--muted);
 }
 .ds-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-weight: 700;
   font-size: 15px;
   letter-spacing: -0.02em;
   color: var(--ink);
   text-decoration: none;
 }
-.ds-top-meta { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-.ds-fresh--stale { color: var(--amber); font-weight: 600; }
-.ds-quiet-btn {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  min-height: 44px;
-  padding: 10px 4px;
-  margin: -10px -2px;
-  cursor: pointer;
-}
-.ds-quiet-btn:hover { color: var(--ink); }
-.ds-quiet-btn[hidden] { display: none; }
-#ds-install-btn {
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  min-height: 28px;
-  padding: 2px 10px;
-  margin: 0 4px 0 0;
-  font-size: 12px;
-  color: var(--ink);
-  background: var(--sheet);
-}
+.ds-brand-mark { display: block; flex-shrink: 0; }
+.ds-brand-dot { color: var(--gold); }
+.ds-fresh--stale { color: var(--amber); font-weight: 600; font-size: 12.5px; white-space: nowrap; }
+.ds-fresh--stale[hidden] { display: none; }
 
 .ds-main { display: flex; flex-direction: column; padding-top: 24px; }
 
@@ -306,13 +286,23 @@ html, body {
   color: var(--faint);
 }
 #ds-short-display { white-space: nowrap; }
-.ds-zone-foot a {
+.ds-zone-foot a,
+.ds-foot-link {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
   color: var(--faint);
   text-decoration: none;
   padding: 10px 2px;
   margin: -10px -2px;
+  cursor: pointer;
 }
-.ds-zone-foot a:hover { color: var(--ink); text-decoration: underline; }
+.ds-zone-foot a:hover,
+.ds-foot-link:hover { color: var(--ink); text-decoration: underline; }
+.ds-foot-link[hidden],
+#ds-install-sep[hidden] { display: none; }
 
 .ds-sheet {
   margin: auto auto 14px;

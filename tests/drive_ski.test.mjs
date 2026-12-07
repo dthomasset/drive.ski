@@ -1559,6 +1559,12 @@ test('public repository files contain zero em-dashes, PII, or banned vendor/ML/C
   const cssSrc = fs.readFileSync(path.join(ROOT, 'styles', 'app.css'), 'utf8');
   assert.equal(cssSrc.includes('ds-reset-pill'), false);
 
+  // Clean chrome invariant: no redundant Copy link button, no visible clock in header, Receipts & Install live in footer
+  assert.equal(indexSrc.includes('ds-copy-btn'), false);
+  assert.equal(appSrc.includes('ds-copy-btn'), false);
+  assert.match(indexSrc, /<header class="ds-top">[\s\S]*ds-brand-mark[\s\S]*id="ds-fresh"[^>]*hidden[\s\S]*<\/header>/);
+  assert.match(indexSrc, /<footer class="ds-foot">[\s\S]*popovertarget="ds-receipts-pop"[\s\S]*id="ds-install-btn"[\s\S]*<\/footer>/);
+
   // about.html lists clean-room public sources explicitly
   const aboutSrc = fs.readFileSync(path.join(ROOT, 'about.html'), 'utf8');
   assert.match(aboutSrc, /Wavetronix Radar/);

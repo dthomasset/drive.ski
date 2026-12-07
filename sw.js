@@ -1,5 +1,5 @@
 /* drive.ski service worker: network-first HTML/data/analytics, cache-first versioned shell */
-const ASSET_VERSION = '22';
+const ASSET_VERSION = '23';
 const SHELL_CACHE = `drive-ski-shell-v${ASSET_VERSION}`;
 const DATA_CACHE = `drive-ski-data-v${ASSET_VERSION}`;
 const VER_QS = `?v=${ASSET_VERSION}`;
@@ -20,7 +20,7 @@ const SHELL_URLS = [
   `./js/uncertainty.js${VER_QS}`,
   `./js/view_model.js${VER_QS}`,
   `./js/why_sheet.js${VER_QS}`,
-  './icons/icon.svg',
+  `./icons/icon.svg${VER_QS}`,
 ];
 
 async function precacheFresh(cache) {
