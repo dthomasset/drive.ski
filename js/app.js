@@ -35,6 +35,16 @@ import { looksLikeStreetQuery, searchLocalPlaces } from './places_search.js';
 import { renderWhySheetContent } from './why_sheet.js';
 import { renderReceiptsSheetContent } from './sheets/receipts.js';
 import {
+  LIVE_REFRESH_INTERVAL_MS,
+  RECEIPTS_CACHE_TTL_MS,
+  RESORT_CACHE_TTL_MS,
+  VISIBILITY_REFRESH_MIN_AGE_MS,
+  bindLiveRefreshLifecycle,
+  createTtlFeedCache,
+  isPickerPopoverOpen,
+  isPopoverOpen,
+} from './core/live_refresh.js';
+import {
   analytics,
   bindAppLinkAndErrorTracking,
   buildTripEventProps,
@@ -50,8 +60,8 @@ const state = {
   index: null,
   feeders: null,
   places: null,
-  resortCache: new Map(),
-  receipts: null,
+  resortCache: createTtlFeedCache({ ttlMs: RESORT_CACHE_TTL_MS }),
+  receiptsCache: createTtlFeedCache({ ttlMs: RECEIPTS_CACHE_TTL_MS }),
   resort: 'breck',
   dir: 'wb',
   geohash: DEFAULT_HUB_GEOHASH,
@@ -68,6 +78,10 @@ const state = {
   scrubTimer: null,
   searchMissTimer: { id: null },
   lastSearchMissKey: { value: '' },
+  liveRefresh: null,
+  pendingRefreshRender: false,
+  lastRenderedHour: null,
+  swRegistration: null,
 };
 
 function buildTripProps(vm, activePt = null) {
@@ -162,27 +176,42 @@ function persistState() {
   } catch { /* private mode */ }
 }
 
-async function fetchJson(url) {
-  const res = await fetch(url, { cache: 'no-cache' });
+async function fetchJson(url, { cache = 'no-cache' } = {}) {
+  const res = await fetch(url, { cache });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
   return res.json();
 }
 
-async function getResortFeed(slug) {
-  if (state.resortCache.has(slug)) return state.resortCache.get(slug);
-  const data = await fetchJson(`api/v1/resorts/${slug}.json`);
-  state.resortCache.set(slug, data);
-  return data;
+async function getResortFeed(slug, { force = false, fallbackToStale = true } = {}) {
+  return state.resortCache.load(
+    slug,
+    () => fetchJson(`api/v1/resorts/${slug}.json`),
+    { force, fallbackToStale },
+  );
 }
 
-async function ensureReceiptsFeed() {
-  if (state.receipts) return state.receipts;
+async function ensureReceiptsFeed({ force = false } = {}) {
   try {
-    state.receipts = await fetchJson('api/v1/receipts.json');
+    return await state.receiptsCache.load(
+      'receipts',
+      () => fetchJson('api/v1/receipts.json'),
+      { force, fallbackToStale: true },
+    );
   } catch {
-    state.receipts = null;
+    return state.receiptsCache.get('receipts');
   }
-  return state.receipts;
+}
+
+function updateFreshnessIndicator(vm) {
+  const freshEl = document.getElementById('ds-fresh');
+  if (!freshEl || !vm) return;
+  const fresh = resolveFeedFreshness({
+    generatedAtUtc: vm.generatedAtUtc,
+    localTime: vm.localTime,
+  });
+  freshEl.hidden = !fresh.isStale;
+  freshEl.classList.toggle('ds-fresh--stale', fresh.isStale);
+  freshEl.textContent = fresh.isStale ? fresh.text : '';
 }
 
 function syncBrowserUrl(vm) {
@@ -530,17 +559,10 @@ function renderAll() {
   if (!vm) return;
   state.vm = vm;
   state.date = vm.date.date;
+  state.pendingRefreshRender = false;
+  state.lastRenderedHour = new Date().getHours();
 
-  const freshEl = document.getElementById('ds-fresh');
-  if (freshEl) {
-    const fresh = resolveFeedFreshness({
-      generatedAtUtc: vm.generatedAtUtc,
-      localTime: vm.localTime,
-    });
-    freshEl.hidden = !fresh.isStale;
-    freshEl.classList.toggle('ds-fresh--stale', fresh.isStale);
-    freshEl.textContent = fresh.isStale ? fresh.text : '';
-  }
+  updateFreshnessIndicator(vm);
 
   const activeHour = state.selectedHour !== null ? state.selectedHour : resolveDefaultActiveHour(vm);
   const activePt =
@@ -566,14 +588,62 @@ function renderAll() {
 }
 
 async function loadAndRender() {
+  const requestedSlug = state.resort;
   try {
-    await getResortFeed(state.resort);
+    await getResortFeed(requestedSlug);
+    if (requestedSlug !== state.resort) return;
     renderAll();
+    state.liveRefresh?.markFresh();
   } catch (err) {
+    if (requestedSlug !== state.resort) return;
     trackClientError('resort_load', err);
     const statEl = document.getElementById('ds-stat');
     if (statEl) statEl.textContent = 'Unable to load corridor feed.';
   }
+}
+
+function safeRenderPreservingWhyScroll() {
+  const whyBody = document.getElementById('ds-why-body');
+  const savedWhyScroll = whyBody ? whyBody.scrollTop : 0;
+  try {
+    renderAll();
+    if (whyBody && savedWhyScroll > 0) whyBody.scrollTop = savedWhyScroll;
+  } catch (err) {
+    trackClientError('render', err);
+  }
+}
+
+async function refreshLiveData() {
+  const slug = state.resort;
+  const prevGen = state.vm?.generatedAtUtc || null;
+  const [indexRes, resortRes] = await Promise.allSettled([
+    fetchJson('api/v1/index.json'),
+    getResortFeed(slug, { force: true, fallbackToStale: false }),
+  ]);
+  if (indexRes.status === 'fulfilled' && indexRes.value) {
+    state.index = indexRes.value;
+  }
+  if (resortRes.status !== 'fulfilled') {
+    updateFreshnessIndicator(state.vm);
+    return false;
+  }
+  if (slug !== state.resort) return true;
+
+  const nextGen = resortRes.value?.generated_at_utc || null;
+  const hourNow = new Date().getHours();
+  const shouldRerender = !state.vm || prevGen !== nextGen || state.lastRenderedHour !== hourNow;
+  if (!shouldRerender) {
+    updateFreshnessIndicator(state.vm);
+  } else if (isPickerPopoverOpen()) {
+    state.pendingRefreshRender = true;
+  } else {
+    safeRenderPreservingWhyScroll();
+  }
+
+  if (isPopoverOpen('ds-receipts-pop') && !state.receiptsCache.isFresh('receipts')) {
+    void renderReceiptsSheet();
+  }
+  return true;
 }
 
 function wireOriginSearch() {
@@ -799,7 +869,9 @@ async function init() {
 
   wireControls();
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => { state.swRegistration = reg; })
+      .catch(() => {});
   }
 
   let indexData;
@@ -808,8 +880,8 @@ async function init() {
   try {
     [indexData, feedersData, placesData] = await Promise.all([
       fetchJson('api/v1/index.json'),
-      fetchJson('api/v1/feeders.json').catch(() => null),
-      fetchJson('api/v1/places.json').catch(() => null),
+      fetchJson('api/v1/feeders.json', { cache: 'default' }).catch(() => null),
+      fetchJson('api/v1/places.json', { cache: 'default' }).catch(() => null),
       getResortFeed(state.resort),
     ]);
   } catch (err) {
@@ -833,6 +905,18 @@ async function init() {
     const statEl = document.getElementById('ds-stat');
     if (statEl) statEl.textContent = 'Display error. Reload to refresh.';
   }
+
+  state.liveRefresh = bindLiveRefreshLifecycle({
+    refresh: refreshLiveData,
+    getSwRegistration: () => state.swRegistration,
+    onPendingRenderRelease: () => {
+      if (!state.pendingRefreshRender) return;
+      state.pendingRefreshRender = false;
+      safeRenderPreservingWhyScroll();
+    },
+    intervalMs: LIVE_REFRESH_INTERVAL_MS,
+    minVisibilityAgeMs: VISIBILITY_REFRESH_MIN_AGE_MS,
+  });
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {

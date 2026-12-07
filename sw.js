@@ -1,5 +1,5 @@
 /* drive.ski service worker: network-first HTML/data/analytics, cache-first versioned shell */
-const ASSET_VERSION = '27';
+const ASSET_VERSION = '28';
 const SHELL_CACHE = `drive-ski-shell-v${ASSET_VERSION}`;
 const DATA_CACHE = `drive-ski-data-v${ASSET_VERSION}`;
 const VER_QS = `?v=${ASSET_VERSION}`;
@@ -10,6 +10,7 @@ const SHELL_URLS = [
   `./styles/app.css${VER_QS}`,
   `./js/analytics.js${VER_QS}`,
   `./js/app.js${VER_QS}`,
+  `./js/core/live_refresh.js${VER_QS}`,
   `./js/curve.js${VER_QS}`,
   `./js/geohash.js${VER_QS}`,
   `./js/places_search.js${VER_QS}`,
@@ -109,7 +110,8 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.pathname.includes('/api/v1/')) {
-    event.respondWith(networkFirst(event, req, DATA_CACHE));
+    const isStaticRef = url.pathname.endsWith('/feeders.json') || url.pathname.endsWith('/places.json');
+    event.respondWith(networkFirst(event, req, DATA_CACHE, { bypassHttpCache: !isStaticRef }));
     return;
   }
 
