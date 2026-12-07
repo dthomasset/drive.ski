@@ -8,6 +8,7 @@
 
 import { decodeGeohash, isValidGeohash, normalizeDirection, normalizeResortSlug } from '../js/geohash.js';
 import { CANONICAL_HUBS } from '../js/view_model.js';
+import { resolveMcpResortSlug } from '../mcp/tools.mjs';
 import {
   AGENT_PROP_DROP_ORDER,
   MAX_PROPS_BYTES,
@@ -62,6 +63,20 @@ const FORBIDDEN_PROP_KEYS = new Set([
   '$set_once',
   'user_agent',
   'raw_ua',
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+const MAX_EVENT_PROP_KEYS = 48;
+const MAX_BEACON_PAST_SKEW_MS = 24 * 60 * 60 * 1000;
+const MAX_BEACON_FUTURE_SKEW_MS = 5 * 60 * 1000;
+const CANONICAL_API_EXACT_PATHS = new Set([
+  '/api/v1/index.json',
+  '/api/v1/corridor.json',
+  '/api/v1/feeders.json',
+  '/api/v1/places.json',
+  '/api/v1/receipts.json',
 ]);
 
 const RESORT_PATH_RE = /^\/api\/v1\/resorts\/([a-z0-9_-]+)\.json$/i;
@@ -123,10 +138,18 @@ function makeUuid(prefix = 'ed') {
   return `${prefix}_${Date.now().toString(36)}_${r}`;
 }
 
-export function normalizeUtcIso(raw, fallbackMs = Date.now()) {
+export function normalizeUtcIso(raw, fallbackMs = Date.now(), { maxPastMs = null, maxFutureMs = null } = {}) {
   if (raw && typeof raw === 'string') {
     const ms = Date.parse(raw);
-    if (Number.isFinite(ms)) return new Date(ms).toISOString();
+    if (Number.isFinite(ms)) {
+      if (Number.isFinite(maxPastMs) && ms < fallbackMs - maxPastMs) {
+        return new Date(fallbackMs).toISOString();
+      }
+      if (Number.isFinite(maxFutureMs) && ms > fallbackMs + maxFutureMs) {
+        return new Date(fallbackMs).toISOString();
+      }
+      return new Date(ms).toISOString();
+    }
   }
   return new Date(fallbackMs).toISOString();
 }
@@ -191,6 +214,13 @@ export function extractResortFromPath(pathname) {
   const m = sanitizePath(pathname).match(RESORT_PATH_RE);
   if (!m) return null;
   return normalizeResortSlug(m[1]) || clipStr(m[1].toLowerCase(), 24);
+}
+
+export function isCanonicalApiPath(pathname) {
+  const clean = sanitizePath(pathname);
+  if (CANONICAL_API_EXACT_PATHS.has(clean)) return true;
+  const m = clean.match(RESORT_PATH_RE);
+  return Boolean(m && normalizeResortSlug(m[1]));
 }
 
 export function extractEdgeGeo(request) {
@@ -259,25 +289,38 @@ export function validateBeaconOrigin(request) {
 function sanitizeEventProps(rawProps) {
   const out = {};
   if (!rawProps || typeof rawProps !== 'object' || Array.isArray(rawProps)) return out;
+  let kept = 0;
   for (const [key, val] of Object.entries(rawProps)) {
+    if (kept >= MAX_EVENT_PROP_KEYS) break;
     if (val === undefined || val === null) continue;
     if (FORBIDDEN_PROP_KEYS.has(key) || key.length > 48) continue;
     if (key === 'origin_zone') {
       const z = toCoarseZone(val);
-      if (z) out.origin_zone = z;
+      if (z) {
+        out.origin_zone = z;
+        kept += 1;
+      }
       continue;
     }
     if (key === 'page_path') {
       out.page_path = sanitizePath(val);
+      kept += 1;
       continue;
     }
     if (typeof val === 'string') {
       const clipped = clipStr(val, 96);
-      if (clipped !== null) out[key] = clipped;
+      if (clipped !== null) {
+        out[key] = clipped;
+        kept += 1;
+      }
     } else if (typeof val === 'number') {
-      if (Number.isFinite(val)) out[key] = val;
+      if (Number.isFinite(val)) {
+        out[key] = val;
+        kept += 1;
+      }
     } else if (typeof val === 'boolean') {
       out[key] = val;
+      kept += 1;
     }
   }
   return out;
@@ -338,7 +381,10 @@ export function sanitizeHumanBatch(rawText, request, nowMs = Date.now()) {
       event_name: eventName,
       visitor_id: visitorId,
       session_id: sessionId,
-      occurred_at_utc: normalizeUtcIso(item.timestamp, nowMs),
+      occurred_at_utc: normalizeUtcIso(item.timestamp, nowMs, {
+        maxPastMs: MAX_BEACON_PAST_SKEW_MS,
+        maxFutureMs: MAX_BEACON_FUTURE_SKEW_MS,
+      }),
       ...geo,
       ...uaMeta,
       agent_family: null,
@@ -364,10 +410,23 @@ export function classifyMcpError(reply) {
   if (!reply || typeof reply !== 'object') return null;
   if (reply.error && typeof reply.error === 'object') {
     const code = Number(reply.error.code);
-    if (code === -32600 || code === -32601 || code === -32602 || code === -32700) {
+    const errMsg = String(reply.error.message || '');
+    if (code === -32700) {
+      return { httpStatus: 400, errorKind: 'mcp_client_error', errorName: 'parse_error' };
+    }
+    if (code === -32600) {
+      return { httpStatus: 400, errorKind: 'mcp_client_error', errorName: 'invalid_request' };
+    }
+    if (code === -32601) {
+      return { httpStatus: 400, errorKind: 'mcp_client_error', errorName: 'method_not_found' };
+    }
+    if (code === -32602) {
+      if (/^Unknown tool:/i.test(errMsg)) {
+        return { httpStatus: 400, errorKind: 'mcp_client_error', errorName: 'unknown_tool' };
+      }
       return { httpStatus: 400, errorKind: 'mcp_client_error', errorName: 'invalid_params' };
     }
-    return { httpStatus: 500, errorKind: 'mcp_server_error', errorName: 'unclassified' };
+    return { httpStatus: 500, errorKind: 'mcp_server_error', errorName: 'internal_error' };
   }
   if (!reply.result?.isError) return null;
   const msg = String(reply.result?.content?.[0]?.text || '');
@@ -377,8 +436,14 @@ export function classifyMcpError(reply) {
   if (/^Unknown tool:/i.test(msg)) {
     return { httpStatus: 400, errorKind: 'mcp_client_error', errorName: 'unknown_tool' };
   }
+  if (/^Upstream timeout\b/i.test(msg)) {
+    return { httpStatus: 504, errorKind: 'mcp_upstream_error', errorName: 'upstream_timeout' };
+  }
   if (/^Upstream HTTP \d+/i.test(msg)) {
     return { httpStatus: 502, errorKind: 'mcp_upstream_error', errorName: 'upstream_http' };
+  }
+  if (/^Upstream (?:fetch error|invalid JSON)\b/i.test(msg)) {
+    return { httpStatus: 502, errorKind: 'mcp_upstream_error', errorName: 'upstream_fetch' };
   }
   if (/^Unable to build departure model\b/i.test(msg)) {
     return { httpStatus: 500, errorKind: 'mcp_server_error', errorName: 'model_unavailable' };
@@ -536,7 +601,13 @@ export async function buildPassthroughEvent(
 }
 
 function classifySafeMcpOrigin(rawOrigin) {
-  const q = String(rawOrigin || '').trim();
+  if (rawOrigin === undefined || rawOrigin === null) {
+    return { origin_hub_id: 'denver', origin_zone: null };
+  }
+  if (typeof rawOrigin !== 'string' && typeof rawOrigin !== 'number') {
+    return { origin_hub_id: null, origin_zone: null };
+  }
+  const q = String(rawOrigin).trim();
   if (!q) return { origin_hub_id: 'denver', origin_zone: null };
   const lower = q.toLowerCase();
   const hubHit = CANONICAL_HUBS.find(
@@ -640,7 +711,12 @@ export async function buildMcpEvents(request, parsedBody, rpcReplies, httpStatus
       }
       hashInfo = hashCache.get(tokenKey);
     }
-    const reply = item.id !== undefined && item.id !== null ? replyMap.get(item.id) : null;
+    const reply =
+      item.id !== undefined && item.id !== null
+        ? replyMap.get(item.id)
+        : !Array.isArray(parsedBody) && !Array.isArray(rpcReplies)
+          ? rpcReplies
+          : null;
     const errInfo = classifyMcpError(reply);
 
     const props = buildAgentBaseProps({
@@ -667,8 +743,9 @@ export async function buildMcpEvents(request, parsedBody, rpcReplies, httpStatus
     }
 
     if (method === 'tools/call') {
-      const args = item.params?.arguments || {};
-      const resort = normalizeResortSlug(args.resort);
+      const rawArgs = item.params?.arguments;
+      const args = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {};
+      const resort = resolveMcpResortSlug(args.resort) || normalizeResortSlug(args.resort);
       if (resort) props.resort = resort;
       const dir = normalizeDirection(args.direction);
       if (dir) props.dir = dir;

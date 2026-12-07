@@ -6,8 +6,47 @@
   <meta name="theme-color" content="#faf9f6" />
   <meta name="description" content="How drive.ski protects your location privacy with anonymous 6-character zone links and computes per-neighborhood Colorado ski traffic forecasts locally." />
   <title>About &amp; Privacy | drive.ski</title>
+  <link rel="canonical" href="https://drive.ski/about.html" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="drive.ski" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:url" content="https://drive.ski/about.html" />
+  <meta property="og:title" content="About &amp; Privacy | drive.ski" />
+  <meta property="og:description" content="How drive.ski protects your location privacy with anonymous 6-character zone links and computes per-neighborhood Colorado ski traffic forecasts locally." />
+  <meta property="og:image" content="https://drive.ski/icons/og-card.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="drive.ski corridor departure wave card showing an early morning clear window before the peak rush, powered by CDOT Wavetronix radar and NOAA/NWS forecasts." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="About &amp; Privacy | drive.ski" />
+  <meta name="twitter:description" content="How drive.ski protects your location privacy with anonymous 6-character zone links and computes per-neighborhood Colorado ski traffic forecasts locally." />
+  <meta name="twitter:image" content="https://drive.ski/icons/og-card.png" />
+  <meta name="twitter:image:alt" content="drive.ski corridor departure wave card showing an early morning clear window before the peak rush, powered by CDOT Wavetronix radar and NOAA/NWS forecasts." />
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
-  <link rel="stylesheet" href="styles/app.css" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="styles/app.css?v=22" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "AboutPage",
+    "name": "About & Privacy | drive.ski",
+    "url": "https://drive.ski/about.html",
+    "description": "How drive.ski protects your location privacy with anonymous 6-character zone links and computes per-neighborhood Colorado ski traffic forecasts locally.",
+    "inLanguage": "en-US",
+    "primaryImageOfPage": {
+      "@type": "ImageObject",
+      "url": "https://drive.ski/icons/og-card.png",
+      "width": 1200,
+      "height": 630
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "drive.ski",
+      "url": "https://drive.ski/"
+    }
+  }
+  </script>
   <style>
     html, body {
       height: auto;
@@ -171,8 +210,8 @@
       <section class="ds-about-sec">
         <h2>Full Disclosure</h2>
         <ul class="ds-about-list">
-          <li><strong>drive.ski static feeds:</strong> Every visitor downloads the exact same public corridor JSON feeds from GitHub Pages. drive.ski has no login and never receives your street address or GPS coordinates.</li>
-          <li><strong>First-party anonymous product analytics (zero cookies, zero third-party vendors, opt-out below):</strong> To measure which corridors, resorts, and departure windows skiers actually check so we can improve forecast accuracy, drive.ski sends lightweight, zero-cookie usage beacons strictly to our own first-party endpoint (<span class="ds-about-code">drive.ski/_p</span>) on Cloudflare (no third-party analytics vendors or SDKs, no session recording, no autocapture). Each beacon may include an anonymous random browser ID in <span class="ds-about-code">localStorage</span>, a coarse 4-character metro box (~24 x 12 miles, never your 6-character link zone), your selected resort, direction, target date/hour, referrer domain and UTM campaign tags (on session start), coarse device/OS/browser family, screen size bucket, installed-app flag, sanitized non-address search misses (for example an unlisted town or resort name, never street addresses or numbers), client error file/line diagnostics, and city/state derived in memory at the edge before your IP address is discarded. Street addresses, house numbers, GPS coordinates, raw IP addresses, and URL query strings are never stored.</li>
+          <li><strong>drive.ski static feeds:</strong> Every visitor downloads the exact same public corridor JSON feeds served via Cloudflare CDN from GitHub Pages. drive.ski has no login and never receives your street address or GPS coordinates.</li>
+          <li><strong>First-party anonymous product analytics (zero cookies, zero third-party vendors, opt-out below):</strong> To measure which corridors, resorts, and departure windows skiers actually check so we can improve forecast accuracy, drive.ski sends lightweight, zero-cookie usage beacons strictly to our own first-party endpoint (<span class="ds-about-code">drive.ski/_p</span>) on Cloudflare (no third-party analytics vendors or SDKs, no session recording, no autocapture). Each beacon may include an anonymous random browser ID in <span class="ds-about-code">localStorage</span>, a coarse 4-character metro box (~24 x 12 miles, never your 6-character link zone), your selected resort, direction, target date/hour, referrer domain and UTM campaign tags (on session start), coarse device/OS/browser family, screen size bucket, installed-app flag, sanitized non-address search misses (for example an unlisted town or resort name, never street addresses or numbers), client error file/line diagnostics, and city/state plus coarse <span class="ds-about-code">network_class</span> (for example residential vs. mobile/cloud, derived in memory from ASN at the edge before your IP address and ASN are discarded). Direct fetches to public <span class="ds-about-code">/api/*</span> feeds, discovery files, or <span class="ds-about-code">/mcp</span> (including clicking JSON links on this page or <span class="ds-about-code">agents.html</span>) may also record coarse edge metadata (<span class="ds-about-code">geo_city</span> and <span class="ds-about-code">network_class</span>) independently of the browser beacon opt-out. Street addresses, house numbers, GPS coordinates, raw IP addresses, and URL query strings are never stored.</li>
           <li><strong>Self-hosted Colorado ZIP &amp; city search:</strong> Typing a Colorado 5-digit ZIP code, city, town, or area searches a bundled 21 KB static file (<span class="ds-about-code">api/v1/places.json</span>, built from public-domain US Census 2024 Gazetteer data) 100% locally inside your browser with zero third-party geocoding calls. Unless analytics is opted out, an unrecognized non-address town or resort search (after a brief pause) logs a sanitized miss term so we know which places to add.</li>
           <li><strong>Local browser storage:</strong> Your device stores your last resort, direction (<span class="ds-about-code">wb</span> or <span class="ds-about-code">eb</span>), 6-character zone code, and (unless opted out) an anonymous random visitor ID for return-visit counts. Zero cookies are set.</li>
         </ul>
@@ -226,7 +265,7 @@
     </main>
   </div>
   <script type="module">
-    import { analytics } from './js/analytics.js';
+    import { analytics } from './js/analytics.js?v=22';
 
     const toggle = document.getElementById('ds-analytics-toggle');
     const status = document.getElementById('ds-analytics-status');

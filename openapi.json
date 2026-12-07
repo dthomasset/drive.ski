@@ -87,7 +87,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["schema_version", "generated_at_utc", "resort", "live_corridor", "active_alerts", "summaries", "outlook_days"]
+                  "required": ["schema_version", "generated_at_utc", "resort", "live_corridor", "active_alerts", "summaries", "route_days", "outlook_days"]
                 }
               }
             }

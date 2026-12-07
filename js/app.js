@@ -9,7 +9,9 @@
 import {
   buildShortPath,
   encodeGeohash,
-  isValidGeohash,
+  hasOutOfRangeGeohashParam,
+  isInColoradoBounds,
+  isInColoradoGeohash,
   normalizeDirection,
   normalizeResortSlug,
   parseLatLonString,
@@ -121,7 +123,8 @@ function esc(str) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function showToast(msg) {
@@ -231,7 +234,7 @@ function renderHero(vm, activePt) {
   if (!isScrubbed && vm.pastWindow) {
     timeEl.textContent = 'Passed';
     timeEl.classList.add('ds-time--muted');
-    statEl.innerHTML = `<span>Today's ski window passed</span>`;
+    statEl.innerHTML = `<span>${vm.date?.key === 'today' ? "Today's ski window passed" : 'No viable ski window'}</span>`;
     return;
   }
 
@@ -347,7 +350,7 @@ function renderPickers(vm) {
   if (hubGrid) {
     hubGrid.innerHTML = CANONICAL_HUBS.map(
       (h) =>
-        `<button type="button" class="ds-choice" data-geohash="${h.geohash}" aria-pressed="${vm.origin.snapped && vm.origin.hubId === h.id}">${esc(h.short)}</button>`,
+        `<button type="button" class="ds-choice" data-geohash="${esc(h.geohash)}" aria-pressed="${vm.origin.snapped && vm.origin.hubId === h.id}">${esc(h.short)}</button>`,
     ).join('');
     hubGrid.querySelectorAll('.ds-choice').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -417,35 +420,38 @@ function renderPickers(vm) {
 }
 
 export function renderReceiptsSupplementsHtml(receipts) {
-  const { horizons, closureNotice, dailySummaries } = buildReceiptsSupplements(receipts);
+  const { horizons, horizonsAreArchive, closureNotice, dailySummaries, dailyAreArchive } = buildReceiptsSupplements(receipts);
+
+  const horizonPills = horizons
+    .map((h) => {
+      const parts = [];
+      if (Number.isFinite(h.within15Pct)) parts.push(`${h.within15Pct}% within 15m`);
+      if (Number.isFinite(h.maeMin)) parts.push(`±${h.maeMin}m`);
+      return (
+        `<div class="ds-rc-horizon-pill">` +
+        `<span class="ds-rc-horizon-lbl">${esc(h.label)}</span>` +
+        `<strong class="ds-rc-horizon-val">${esc(parts.join(' · ') || `${h.count} graded`)}</strong>` +
+        `</div>`
+      );
+    })
+    .join('');
 
   const horizonHtml =
     horizons.length > 0
-      ? `<div class="ds-rc-horizons">` +
-        horizons
-          .map((h) => {
-            const parts = [];
-            if (Number.isFinite(h.within15Pct)) parts.push(`${h.within15Pct}% within 15m`);
-            if (Number.isFinite(h.maeMin)) parts.push(`±${h.maeMin}m`);
-            return (
-              `<div class="ds-rc-horizon-pill">` +
-              `<span class="ds-rc-horizon-lbl">${esc(h.label)}</span>` +
-              `<strong class="ds-rc-horizon-val">${esc(parts.join(' · ') || `${h.count} graded`)}</strong>` +
-              `</div>`
-            );
-          })
-          .join('') +
-        `</div>`
+      ? (horizonsAreArchive
+          ? `<div><div class="ds-sec-lbl"><span>Pre-Fix Archive · By Horizon</span></div><div class="ds-rc-horizons">${horizonPills}</div></div>`
+          : `<div class="ds-rc-horizons">${horizonPills}</div>`)
       : '';
 
   const closureHtml = closureNotice
     ? `<div class="ds-note-box ds-rc-closure">${esc(closureNotice)}</div>`
     : '';
 
+  const dailyHeading = dailyAreArchive ? 'Pre-Fix Archive · Daily Summary' : 'Daily Summary';
   const dailyHtml =
     dailySummaries.length > 0
       ? `<div>` +
-        `<div class="ds-sec-lbl"><span>Daily Summary</span></div>` +
+        `<div class="ds-sec-lbl"><span>${esc(dailyHeading)}</span></div>` +
         dailySummaries
           .map((d) =>
             `<div class="ds-rc-row ds-rc-daily-row">` +
@@ -486,7 +492,7 @@ async function renderReceiptsSheet() {
   });
 
   const { horizonHtml, closureHtml, dailyHtml } = renderReceiptsSupplementsHtml(receipts);
-  const plotWrap = body.querySelector('.ds-rc-plot')?.parentElement;
+  const plotWrap = body.querySelector('.ds-rc-plot-sec') || body.querySelector('.ds-rc-plot')?.parentElement;
   if (horizonHtml && plotWrap) {
     plotWrap.insertAdjacentHTML('beforebegin', horizonHtml);
   } else if (horizonHtml) {
@@ -626,7 +632,7 @@ function wireOriginSearch() {
     if (direct) {
       const gh = encodeGeohash(direct.lat, direct.lon, 6);
       latestTopChoice = { gh, method: 'coords' };
-      suggest.innerHTML = `<button type="button" class="ds-suggest__item" role="option"><span>Use coordinates</span><span class="ds-suggest__sub">${gh}</span></button>`;
+      suggest.innerHTML = `<button type="button" class="ds-suggest__item" role="option"><span>Use coordinates</span><span class="ds-suggest__sub">${esc(gh)}</span></button>`;
       suggest.hidden = false;
       suggest.querySelector('button').addEventListener('click', () => selectZone(gh, 'coords'));
       return;
@@ -646,7 +652,7 @@ function wireOriginSearch() {
       suggest.innerHTML = matches
         .map(
           (m, idx) =>
-            `<button type="button" class="ds-suggest__item" data-local="${idx}" role="option"><span>${esc(m.label)} <span style="color:var(--muted);font-weight:400;">· ${esc(m.sub)}</span></span><span class="ds-suggest__sub">${m.geohash}</span></button>`,
+            `<button type="button" class="ds-suggest__item" data-local="${idx}" role="option"><span>${esc(m.label)} <span class="ds-suggest__meta">· ${esc(m.sub)}</span></span><span class="ds-suggest__sub">${esc(m.geohash)}</span></button>`,
         )
         .join('');
       suggest.hidden = false;
@@ -675,7 +681,19 @@ function wireOriginSearch() {
   gpsBtn?.addEventListener('click', () => {
     if (!navigator.geolocation) return showToast('Location unavailable');
     navigator.geolocation.getCurrentPosition(
-      (pos) => selectZone(encodeGeohash(pos.coords.latitude, pos.coords.longitude, 6), 'gps'),
+      (pos) => {
+        const { latitude, longitude } = pos.coords || {};
+        if (!isInColoradoBounds(latitude, longitude)) {
+          state.geohash = DEFAULT_HUB_GEOHASH;
+          state.selectedHour = null;
+          persistState();
+          hidePopover('ds-origin-pop');
+          renderAll();
+          showToast('Outside Colorado coverage; showing Denver');
+          return;
+        }
+        selectZone(encodeGeohash(latitude, longitude, 6), 'gps');
+      },
       () => {
         trackClientError('gps_denied', { name: 'GeolocationError' });
         showToast('Location permission denied');
@@ -781,12 +799,14 @@ function wireControls() {
 async function init() {
   const saved = loadSavedState();
   const parsed = parseRouteUrl(window.location.search, window.location.hash, window.location.pathname);
+  const urlGeohashOutOfRange =
+    !parsed.geohash && hasOutOfRangeGeohashParam(window.location.search, window.location.hash, window.location.pathname);
 
   state.resort = normalizeResortSlug(parsed.resort) || normalizeResortSlug(saved.resort) || 'breck';
   state.dir = normalizeDirection(parsed.dir) || normalizeDirection(saved.dir) || 'wb';
   state.geohash =
-    (isValidGeohash(parsed.geohash) && parsed.geohash) ||
-    (isValidGeohash(saved.geohash) && saved.geohash) ||
+    (isInColoradoGeohash(parsed.geohash) && parsed.geohash) ||
+    (!urlGeohashOutOfRange && isInColoradoGeohash(saved.geohash) && saved.geohash) ||
     DEFAULT_HUB_GEOHASH;
   if (parsed.date) {
     state.date = parsed.date;
@@ -825,6 +845,9 @@ async function init() {
   state.pendingTripTrigger = 'initial';
   try {
     renderAll();
+    if (urlGeohashOutOfRange) {
+      showToast('Outside Colorado coverage; showing Denver');
+    }
   } catch (err) {
     trackClientError('render', err);
     const statEl = document.getElementById('ds-stat');

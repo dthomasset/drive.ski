@@ -48,20 +48,141 @@ export function shortCorridorGroup(label) {
     .trim();
 }
 
+export function formatShortIsoDay(isoDate) {
+  const m = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const mo = months[Number(m[2]) - 1];
+  return mo ? `${mo} ${m[3]}` : '';
+}
+
+function cleanPlainLine(text) {
+  return String(text ?? '').replace(/\u2014/g, ' - ').replace(/\u2013/g, '-').trim();
+}
+
+/**
+ * Inspect receipts.json metadata to separate updated-model performance from the
+ * pre-fix archive honestly (supports both v2.0 top-level blocks and legacy summary fields).
+ */
+export function summarizeReceiptsScope(receipts) {
+  const summary = receipts?.summary || {};
+  const curBlock = receipts?.current_build && typeof receipts.current_build === 'object' ? receipts.current_build : null;
+  const arcBlock = receipts?.pre_fix_archive && typeof receipts.pre_fix_archive === 'object' ? receipts.pre_fix_archive : null;
+  const pendingRaw = Array.isArray(receipts?.pending_calls) ? receipts.pending_calls : [];
+
+  const rawCur = curBlock?.count ?? summary.current_build_count ?? summary.current_build_graded_count;
+  const hasCurField = rawCur !== undefined && rawCur !== null && Number.isFinite(Number(rawCur));
+  const currentBuildCount = hasCurField ? Math.max(0, Math.round(Number(rawCur))) : null;
+
+  const rawArc = arcBlock?.count ?? summary.archive_count;
+  const archiveCount = rawArc !== undefined && rawArc !== null && Number.isFinite(Number(rawArc))
+    ? Math.max(0, Math.round(Number(rawArc)))
+    : 0;
+
+  const pendingCount = pendingRaw.length > 0
+    ? pendingRaw.length
+    : (Number.isFinite(Number(summary.pending_count)) ? Math.max(0, Math.round(Number(summary.pending_count))) : 0);
+
+  const metricsScope = String(summary.metrics_scope || '');
+  const isAwaitingCurrent =
+    metricsScope === 'awaiting_current_build' ||
+    (currentBuildCount === 0 && (archiveCount > 0 || pendingCount > 0));
+
+  const archiveFalseClosures = Math.max(
+    0,
+    Math.round(
+      Number(
+        arcBlock?.false_closure_count ??
+        arcBlock?.closure_scorecard?.false_closures ??
+        summary.archive_false_closure_count ??
+        (isAwaitingCurrent ? receipts?.closure_scorecard?.false_closures : 0) ??
+        0,
+      ) || 0,
+    ),
+  );
+
+  const currentFalseClosures = isAwaitingCurrent
+    ? 0
+    : Math.max(
+        0,
+        Math.round(
+          Number(
+            curBlock?.false_closure_count ??
+            curBlock?.closure_scorecard?.false_closures ??
+            receipts?.closure_scorecard?.false_closures ??
+            summary.false_closure_count ??
+            0,
+          ) || 0,
+        ),
+      );
+
+  const archiveMaeMin = Number.isFinite(Number(arcBlock?.mae_min ?? summary.archive_mae_min))
+    ? Number(arcBlock?.mae_min ?? summary.archive_mae_min)
+    : null;
+  const archiveWithin15Pct = Number.isFinite(Number(arcBlock?.within_15m_pct ?? summary.archive_within_15m_pct))
+    ? Math.round(Number(arcBlock?.within_15m_pct ?? summary.archive_within_15m_pct))
+    : null;
+
+  let mode = 'current';
+  if (isAwaitingCurrent) {
+    mode = 'awaiting_current_build';
+  } else if (currentBuildCount !== null && currentBuildCount > 0 && archiveCount > currentBuildCount) {
+    mode = 'archive_dominant';
+  }
+
+  let statusNote = summary.status_note ? cleanPlainLine(summary.status_note) : '';
+  if (!statusNote && mode === 'awaiting_current_build') {
+    const pendingPart = pendingCount > 0
+      ? `${pendingCount} upcoming ${pendingCount === 1 ? 'call' : 'calls'} locked below`
+      : 'upcoming calls lock automatically before departure';
+    const arcFalsePart = archiveFalseClosures > 0
+      ? ` (including ${archiveFalseClosures} false closure ${archiveFalseClosures === 1 ? 'call' : 'calls'})`
+      : '';
+    statusNote = archiveCount > 0
+      ? `Collecting first settled trips on the updated timing model (${pendingPart}). ${archiveCount} pre-fix archive ${archiveCount === 1 ? 'check' : 'checks'}${arcFalsePart} remain visible below.`
+      : `Collecting first settled trips on the updated timing model (${pendingPart}).`;
+  } else if (!statusNote && mode === 'archive_dominant') {
+    const arcFalsePart = archiveFalseClosures > 0
+      ? `, including ${archiveFalseClosures} false closure ${archiveFalseClosures === 1 ? 'call' : 'calls'}`
+      : '';
+    statusNote = `${currentBuildCount} settled ${currentBuildCount === 1 ? 'check' : 'checks'} on the updated timing model so far. ${archiveCount} pre-fix archive ${archiveCount === 1 ? 'check' : 'checks'}${arcFalsePart} are kept separately in receipts.json.`;
+  }
+
+  return {
+    mode,
+    currentBuildCount,
+    archiveCount,
+    archiveFalseClosures,
+    currentFalseClosures,
+    pendingCount,
+    archiveMaeMin,
+    archiveWithin15Pct,
+    statusNote,
+    modelRev: String(curBlock?.model_rev || summary.model_rev || ''),
+  };
+}
+
 /**
  * Extract clean, deduplicated user-facing observations from receipts.json.
- * Prioritizes current-build data when present; falls back to graded best-window
- * calls (never flooding skiers with retired pre-fix archive outliers).
+ * Tags each row with `isCurrentBuild` so the UI never blends pre-fix archive
+ * checks into updated-model accuracy totals.
  */
 export function normalizeReceiptItems(receipts) {
-  const currentRev = String(receipts?.summary?.model_rev || '');
+  const scope = summarizeReceiptsScope(receipts);
+  const currentRev = scope.modelRev;
   const gradedRaw = Array.isArray(receipts?.graded_receipts) ? receipts.graded_receipts : [];
   const hourlyRaw = Array.isArray(receipts?.hourly_postmortems) ? receipts.hourly_postmortems : [];
 
   const dedupGraded = new Map();
   for (const g of gradedRaw) {
     if (!Number.isFinite(g?.error_min)) continue;
-    const key = `${g.target_date || ''}|${g.label || ''}|${g.best_window || ''}`;
+    const isCurrentBuild =
+      typeof g.is_current_build === 'boolean'
+        ? g.is_current_build
+        : g.build_scope
+          ? g.build_scope === 'current_build'
+          : scope.mode !== 'awaiting_current_build';
+    const key = `${isCurrentBuild ? 'cur' : 'arc'}|${g.target_date || ''}|${g.label || ''}|${g.best_window || ''}`;
     const prev = dedupGraded.get(key);
     if (!prev || (g.freeze_tag === 'd0_am' && prev.freeze_tag !== 'd0_am')) {
       dedupGraded.set(key, {
@@ -74,19 +195,28 @@ export function normalizeReceiptItems(receipts) {
         errorMin: Number(g.error_min),
         within15: Math.abs(Number(g.error_min)) <= TARGET_TOLERANCE_MIN,
         modelRev: String(g.model_rev || ''),
+        isCurrentBuild,
+        buildScope: isCurrentBuild ? 'current_build' : 'pre_fix_archive',
+        freezeTag: String(g.freeze_tag || ''),
         kind: 'window',
       });
     }
   }
 
   const items = [...dedupGraded.values()];
-  const seenKeys = new Set(items.map((x) => `${x.targetDate}|${x.title}`));
+  const seenKeys = new Set(items.map((x) => `${x.isCurrentBuild ? 'cur' : 'arc'}|${x.targetDate}|${x.title}`));
 
   for (const h of hourlyRaw) {
     if (!Number.isFinite(h?.error_min)) continue;
-    if (currentRev && h.model_rev !== currentRev) continue;
+    const isCurrentBuild =
+      typeof h.is_current_build === 'boolean'
+        ? h.is_current_build
+        : h.build_scope
+          ? h.build_scope === 'current_build'
+          : Boolean(currentRev && h.model_rev === currentRev);
+    if (!isCurrentBuild) continue;
     const title = shortTripTitle(h.label || h.slug, h.hour_label || '');
-    const key = `${h.target_date || ''}|${title}`;
+    const key = `cur|${h.target_date || ''}|${title}`;
     if (seenKeys.has(key)) continue;
     seenKeys.add(key);
     items.push({
@@ -99,6 +229,9 @@ export function normalizeReceiptItems(receipts) {
       errorMin: Number(h.error_min),
       within15: Math.abs(Number(h.error_min)) <= TARGET_TOLERANCE_MIN,
       modelRev: String(h.model_rev || ''),
+      isCurrentBuild: true,
+      buildScope: 'current_build',
+      freezeTag: '',
       kind: 'hourly',
     });
   }

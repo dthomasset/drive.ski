@@ -4,10 +4,61 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#faf9f6" />
-  <meta name="description" content="Zero-auth, CDN-cached Colorado ski corridor telemetry, OpenAPI 3.1, llms.txt, and A2A Agent Card for AI agents and developers." />
+  <meta name="description" content="Zero-auth, CDN-cached Colorado ski corridor telemetry, hosted MCP server, OpenAPI 3.1, llms.txt, and A2A Agent Card for AI agents and developers." />
   <title>For Agents &amp; Developers | drive.ski</title>
+  <link rel="canonical" href="https://drive.ski/agents.html" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="drive.ski" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:url" content="https://drive.ski/agents.html" />
+  <meta property="og:title" content="For Agents &amp; Developers | drive.ski" />
+  <meta property="og:description" content="Zero-auth, CDN-cached Colorado ski corridor telemetry, hosted MCP server, OpenAPI 3.1, llms.txt, and A2A Agent Card for AI agents and developers." />
+  <meta property="og:image" content="https://drive.ski/icons/og-card.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="drive.ski corridor departure wave card showing an early morning clear window before the peak rush, powered by CDOT Wavetronix radar and NOAA/NWS forecasts." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="For Agents &amp; Developers | drive.ski" />
+  <meta name="twitter:description" content="Zero-auth, CDN-cached Colorado ski corridor telemetry, hosted MCP server, OpenAPI 3.1, llms.txt, and A2A Agent Card for AI agents and developers." />
+  <meta name="twitter:image" content="https://drive.ski/icons/og-card.png" />
+  <meta name="twitter:image:alt" content="drive.ski corridor departure wave card showing an early morning clear window before the peak rush, powered by CDOT Wavetronix radar and NOAA/NWS forecasts." />
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
-  <link rel="stylesheet" href="styles/app.css" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="styles/app.css?v=22" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "headline": "For Agents & Developers | drive.ski",
+        "url": "https://drive.ski/agents.html",
+        "description": "Zero-auth, CDN-cached Colorado ski corridor telemetry, hosted MCP server, OpenAPI 3.1, llms.txt, and A2A Agent Card for AI agents and developers.",
+        "image": "https://drive.ski/icons/og-card.png",
+        "inLanguage": "en-US",
+        "isPartOf": {
+          "@type": "WebSite",
+          "name": "drive.ski",
+          "url": "https://drive.ski/"
+        }
+      },
+      {
+        "@type": "WebAPI",
+        "name": "Drive.Ski Colorado Mountain Corridor Data API",
+        "url": "https://drive.ski/api/v1/index.json",
+        "documentation": "https://drive.ski/llms.txt",
+        "termsOfService": "https://drive.ski/about.html",
+        "description": "Structured, zero-auth Colorado mountain corridor traffic telemetry, 8-day ski departure curves, NWS winter alerts, and CDOT radar accuracy receipts updated every 15 minutes.",
+        "provider": {
+          "@type": "Organization",
+          "name": "drive.ski",
+          "url": "https://drive.ski/"
+        }
+      }
+    ]
+  }
+  </script>
   <style>
     html, body {
       height: auto;
@@ -174,7 +225,7 @@
       <section class="ds-doc-sec">
         <h2>Honesty guardrails for agents</h2>
         <ul class="ds-doc-list">
-          <li><strong>Read <span class="ds-code">resort.data_provenance.caveat</span>:</strong> Covered secondary canyons expose <span class="ds-code">public_telemetry_sources</span> (<span class="ds-code">live_cam_cv</span>, <span class="ds-code">transit_probe</span>, <span class="ds-code">plow_probe</span>). When <span class="ds-code">data_quality</span> is <span class="ds-code">low_unmeasured</span>, state explicitly that live sensors and historical traffic counters are absent and times reflect free-flow baselines plus active alerts/closures.</li>
+          <li><strong>Read <span class="ds-code">resort.data_provenance.caveat</span>:</strong> Covered secondary canyons expose <span class="ds-code">public_telemetry_sources</span> (<span class="ds-code">live_cam_cv</span>, <span class="ds-code">transit_probe</span>, <span class="ds-code">plow_probe</span>). Whenever <span class="ds-code">data_quality</span> is <span class="ds-code">medium</span>, <span class="ds-code">partial</span>, or <span class="ds-code">low_unmeasured</span>, surface the caveat verbatim; when <span class="ds-code">low_unmeasured</span>, state explicitly that live sensors and historical traffic counters are absent and times reflect free-flow baselines plus active alerts/closures.</li>
           <li><strong>Respect <span class="ds-code">verdict: "WINDOW_PASSED"</span>:</strong> When today's ski window has passed, read <span class="ds-code">summaries.tomorrow</span> instead of suggesting past hours.</li>
           <li><strong>Respect <span class="ds-code">has_evening_town: false</span>:</strong> Day-only areas (<span class="ds-code">eldora</span>, <span class="ds-code">abasin</span>, <span class="ds-code">loveland</span>) close at 4:00 PM with no evening village; never suggest waiting until evening there.</li>
           <li><strong>Safety verification:</strong> Always remind drivers to verify live road closures and traction laws before departing.</li>
@@ -190,7 +241,7 @@
     </main>
   </div>
   <script type="module">
-    import { analytics } from './js/analytics.js';
+    import { analytics } from './js/analytics.js?v=22';
 
     analytics.track('page_viewed', { page_kind: 'agents' });
   </script>

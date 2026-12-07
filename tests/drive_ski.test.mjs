@@ -9,8 +9,12 @@ import {
   buildShortPath,
   decodeGeohash,
   encodeGeohash,
+  hasOutOfRangeGeohashParam,
   haversineKm,
+  isInColoradoBounds,
+  isInColoradoGeohash,
   isValidGeohash,
+  isValidIsoDate,
   normalizeDirection,
   normalizeResortSlug,
   parseLatLonString,
@@ -34,6 +38,7 @@ import {
   resolveDetourNotice,
   resolveFeedFreshness,
   resolveHourAlert,
+  resolveOriginZone,
   shortRouteLabel,
 } from '../js/view_model.js';
 import { looksLikeStreetQuery, searchLocalPlaces } from '../js/places_search.js';
@@ -41,6 +46,7 @@ import {
   buildAttributionLines,
   buildCorridorSegments,
   buildPastMissExplanation,
+  buildTimeBreakdown,
   extractRoadPills,
   formatRoadCondition,
   renderWhySheetContent,
@@ -50,10 +56,12 @@ import { renderReceiptsSupplementsHtml } from '../js/app.js';
 import {
   buildErrorHistogramBins,
   clusterDotObservations,
+  summarizeReceiptsScope,
 } from '../js/sheets/receipts_data.js';
 import {
   buildReceiptsPlotSvg,
   buildReceiptsViewModel,
+  renderReceiptsSheetContent,
 } from '../js/sheets/receipts.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1284,7 +1292,7 @@ test('plain-English Why sheet renders road conditions, Attributed minutes, and p
     null,
   );
 
-  // Full renderWhySheetContent on Tomorrow includes "Attributed" section + compact plain-English lines
+  // Full renderWhySheetContent on Tomorrow renders the subtle stacked divider bar without jargon or API links
   const mockBody = { innerHTML: '', querySelector: () => null };
   const mockTitle = { textContent: '' };
   const mockSub = { textContent: '' };
@@ -1296,10 +1304,11 @@ test('plain-English Why sheet renders road conditions, Attributed minutes, and p
       dir: 'wb',
       origin: { displayLabel: 'Denver', geohash: '9xj64f' },
       resort: { slug: 'breck', short: 'Breck', corridorId: 'I-70', caveat: '' },
-      date: { key: 'tomorrow', date: '2026-12-07', shortLabel: 'Tomorrow' },
+      date: { key: 'tomorrow', date: '2026-12-07', shortLabel: 'Tomorrow', dayKind: 'weekday' },
       activeAlerts: [],
       liveCorridor: null,
       liveRoutes: null,
+      bestHour: 6,
       strategyOptions: [],
       hourly: [],
     },
@@ -1314,13 +1323,115 @@ test('plain-English Why sheet renders road conditions, Attributed minutes, and p
       tempC: -10,
       snowMmH: 3.0,
       attr: { t: 21, w: 14, l: 0 },
-      candidates: [],
+      candidates: [
+        { route: 'US-6 Clear Creek', totalS: 5880, durationHuman: '1h38m', deltaMin: 0, closed: false },
+        { route: 'US-285 Hoosier', totalS: 7860, durationHuman: '2h11m', deltaMin: 33, closed: false },
+      ],
     },
   });
-  assert.match(mockBody.innerHTML, />Attributed</);
-  assert.match(mockBody.innerHTML, /Typical traffic.*~\+20m/);
-  assert.match(mockBody.innerHTML, /Weather.*~\+15m/);
-  assert.doesNotMatch(mockBody.innerHTML, /Code 15|\bCMV\b|\u2014/);
+  assert.equal(mockSub.textContent, 'Tomorrow · 2h00m (35m slower than clear roads)');
+  assert.match(mockBody.innerHTML, />Drive Breakdown</);
+  assert.match(mockBody.innerHTML, /ds-tick-bar/);
+  assert.match(mockBody.innerHTML, /ds-tick-mark/);
+  assert.match(mockBody.innerHTML, /Clear road<\/span><span class="ds-bd-val">1h25m</);
+  assert.match(mockBody.innerHTML, /Typical traffic<\/span><span class="ds-bd-val">\+21m</);
+  assert.match(mockBody.innerHTML, /Snow \(0\.1 in\/hr\) · 14°F<\/span><span class="ds-bd-val">\+14m</);
+  assert.match(mockBody.innerHTML, /2h11m <span class="ds-route-delta">\(\+33m\)<\/span>/);
+  assert.doesNotMatch(mockBody.innerHTML, /~\+|Zone 9xj|free-flow|Attributed|Road Rules &amp; Weather|ds-bar-track|resort\.json|feeders\.json|llms\.txt|Code 15|\bCMV\b|\u2014/);
+
+  // Reconciled stacked breakdown on Saturday sums exactly to totalMin and labels weekend + light snow
+  const satBreakdown = buildTimeBreakdown(
+    { durationS: 5880, durationHuman: '1h38m', delayMin: 18, tempC: -15.0, snowMmH: 1.3, attr: { t: 10, w: 5, l: 0 } },
+    { date: { key: 'outlook', date: '2026-12-12', shortLabel: 'Sat Dec 12', dayKind: 'weekend' } },
+  );
+  assert.equal(satBreakdown.segments.reduce((s, x) => s + x.minutes, 0), satBreakdown.totalMin);
+  assert.deepEqual(
+    satBreakdown.segments.map((s) => s.label),
+    ['Clear road 1h20m', 'Weekend traffic +12m', 'Light snow · 5°F +6m'],
+  );
+
+  // Sensible jump suppresses 4h wait to save 13m, allows 20m+ savings
+  const satBody = { innerHTML: '', querySelector: () => null };
+  const satHourly = [
+    { hour: 7, label: '7:00 AM', durationS: 5880, durationHuman: '1h38m', delayMin: 18, past: false, closed: false, tempC: -15, snowMmH: 1.3, attr: { t: 10, w: 5, l: 0 }, candidates: [] },
+    { hour: 11, label: '11:00 AM', durationS: 5100, durationHuman: '1h25m', delayMin: 5, past: false, closed: false, tempC: -13, snowMmH: 0.4, attr: { t: 0, w: 0, l: 0 }, candidates: [] },
+  ];
+  renderWhySheetContent({
+    titleEl: mockTitle,
+    subEl: mockSub,
+    bodyEl: satBody,
+    vm: {
+      dir: 'wb',
+      origin: { displayLabel: 'Golden', geohash: '9xj4jt' },
+      resort: { slug: 'breck', short: 'Breck', corridorId: 'I-70', caveat: '' },
+      date: { key: 'outlook', date: '2026-12-12', shortLabel: 'Sat Dec 12', dayKind: 'weekend' },
+      activeAlerts: [],
+      liveCorridor: null,
+      liveRoutes: null,
+      bestHour: 7,
+      strategyOptions: [{ key: 'relaxed_morning', hour: 11 }],
+      hourly: satHourly,
+    },
+    activePt: satHourly[0],
+  });
+  assert.doesNotMatch(satBody.innerHTML, /Wait until 11:00 AM/);
+
+  // Live ribbon outlines traction control spans accurately and folds icy surface inline on the ribbon key
+  const liveTractionWb = {
+    status: 'SLOW',
+    has_closure: false,
+    coverage_pct: 98,
+    freshness_s: 60,
+    blocked_stretches: [{ mp_from: 250, mp_to: 252 }],
+    worst_stretches: [
+      { status: 'FLOWING', mp_from: 252, mp_to: 259, mean_speed_mph: 55, min_speed_mph: 50, provenance: 'MEASURED' },
+      { status: 'SLOW', mp_from: 241, mp_to: 250, mean_speed_mph: 29, min_speed_mph: 22, provenance: 'MEASURED' },
+      { status: 'FLOWING', mp_from: 205, mp_to: 241, mean_speed_mph: 58, min_speed_mph: 52, provenance: 'MEASURED' },
+    ],
+    incidents: [{ type: 'Traction Law Code 15', is_closure: false, mp: 214, end_mp: 244 }],
+    road_condition: 'icy',
+  };
+  const liveSeg = buildCorridorSegments(liveTractionWb, { slug: 'breck', short: 'Breck', corridorId: 'I-70' }, 'wb');
+  assert.equal(liveSeg.tractionOverlays.length, 1);
+  assert.equal(liveSeg.tractionOverlays[0].mpLo, 214);
+  assert.equal(liveSeg.tractionOverlays[0].mpHi, 244);
+  assert.equal(liveSeg.tractionLabel, 'AWD / winter tires · MP 214-244');
+  assert.equal(liveSeg.midLabel, 'Idaho Springs');
+  assert.ok(Math.abs(liveSeg.midPct - 35.2) < 0.2, `Idaho Springs MP 240 must align at 35.2%, got ${liveSeg.midPct}`);
+
+  const liveBody = { innerHTML: '', querySelector: () => null };
+  renderWhySheetContent({
+    titleEl: mockTitle,
+    subEl: mockSub,
+    bodyEl: liveBody,
+    vm: {
+      dir: 'wb',
+      origin: { displayLabel: 'Golden', geohash: '9xj4jt' },
+      resort: { slug: 'breck', short: 'Breck', corridorId: 'I-70', caveat: '' },
+      date: { key: 'today', date: '2026-12-06', shortLabel: 'Today', dayKind: 'weekend' },
+      activeAlerts: [],
+      liveCorridor: liveTractionWb,
+      liveRoutes: null,
+      bestHour: 7,
+      strategyOptions: [],
+      hourly: [],
+    },
+    activePt: satHourly[0],
+  });
+  assert.match(liveBody.innerHTML, /ds-ribbon-traction/);
+  assert.match(liveBody.innerHTML, /AWD \/ winter tires · MP 214-244/);
+  assert.match(liveBody.innerHTML, /ds-ribbon-key__warn">Icy</);
+  assert.doesNotMatch(liveBody.innerHTML, /ds-pills|AWD\/4WD or winter tires required/);
+
+  // Point-only traction incident renders compact marker without fabricating a corridor-wide span
+  const pointSeg = buildCorridorSegments(
+    { ...liveTractionWb, incidents: [{ type: 'Traction Law Code 15', is_closure: false, mp: 241, end_mp: null }] },
+    { slug: 'breck', short: 'Breck', corridorId: 'I-70' },
+    'wb',
+  );
+  assert.equal(pointSeg.tractionOverlays.length, 1);
+  assert.equal(pointSeg.tractionOverlays[0].isPoint, true);
+  assert.equal(pointSeg.tractionLabel, 'AWD / winter tires · near MP 241');
 });
 
 test('consumer Receipts supplements show horizon split, quiet closure notice, and daily summaries without ML jargon', () => {
@@ -1370,6 +1481,7 @@ test('public repository files contain zero em-dashes, PII, or banned vendor/ML/C
     'js/view_model.js',
     'js/curve.js',
     'js/places_search.js',
+    'js/sheets/corridor_ribbon.js',
     'js/sheets/receipts.js',
     'js/sheets/receipts_data.js',
     'js/why_sheet.js',
@@ -1914,4 +2026,198 @@ test('service worker handles offline query navigations, redirects, and cache-fir
   assert.equal(navOk.body, 'FRESH_HTML');
   assert.equal(stores.get(`drive-ski-shell-v${ver}`).has(`${origin}/?r=breck&d=wb&g=9xj70`), false);
   assert.equal(stores.get(`drive-ski-shell-v${ver}`).get(`${origin}/`).body, 'FRESH_HTML');
+
+  // 4. Viral-day install precache drops duplicate/secondary HTML pages and skips cache:'reload' on versioned ?v= assets
+  fetchCalls.length = 0;
+  fetchBehavior = async () => ({ ok: true, status: 200, redirected: false, body: 'OK', clone() { return this; } });
+  let installPromise = null;
+  listeners.install({ waitUntil: (p) => { installPromise = p; } });
+  await installPromise;
+  const precachedUrls = fetchCalls.map((r) => r.url);
+  assert.equal(precachedUrls.some((u) => /about\.html|agents\.html|index\.html/.test(u)), false);
+  for (const req of fetchCalls) {
+    if (req.url.includes(`?v=${ver}`)) {
+      assert.notEqual(req.cache, 'reload', `versioned asset ${req.url} must not bypass HTTP cache with reload`);
+    } else {
+      assert.equal(req.cache, 'reload', `unversioned shell ${req.url} must bypass HTTP cache with reload`);
+    }
+  }
+});
+
+test('curve peakFill color threshold aligns with curveDelayMin on route-aligned observed curves', () => {
+  const mkVm = (curveDelayMin, delayMin) => ({
+    confidencePct: 80,
+    resort: { dataQuality: 'high' },
+    date: { horizonDays: 0 },
+    goldenWindows: [],
+    hourly: [
+      { hour: 6, label: '6:00 AM', shortAxis: '6a', durationS: 4800, durationHuman: '1h20m', curveForecastS: 5000, curveDelayMin: 10, delayMin: 10, past: false, closed: false, status: 'OPEN' },
+      { hour: 7, label: '7:00 AM', shortAxis: '7a', durationS: 6000, durationHuman: '1h40m', curveForecastS: 6900, curveDelayMin, delayMin, past: false, closed: false, status: 'SLOW' },
+    ],
+  });
+
+  // High curveDelayMin (>=30) colors peak label crimson even when unaligned delayMin < 30
+  const redSvg = buildWaveCurveSvg({ vm: mkVm(35, 12), activePt: null, isScrubbed: false }).svg;
+  assert.match(redSvg, /fill="#b91c1c"[^>]*>1h55m<\/text>/);
+
+  // Low curveDelayMin (<30) colors peak label amber even when unaligned delayMin >= 30
+  const amberSvg = buildWaveCurveSvg({ vm: mkVm(14, 35), activePt: null, isScrubbed: false }).svg;
+  assert.match(amberSvg, /fill="#b45309"[^>]*>1h55m<\/text>/);
+});
+
+test('Receipts modal separates pre-fix archive from updated-model tracking and renders daily sentence + false closures honestly', () => {
+  const awaitingReceipts = {
+    local_time: '2026-12-06 20:30 MST',
+    summary: {
+      model_rev: 'e47d5017',
+      metrics_scope: 'awaiting_current_build',
+      current_build_count: 0,
+      archive_count: 87,
+      archive_false_closure_count: 21,
+      pending_count: 2,
+    },
+    current_build: {
+      model_rev: 'e47d5017',
+      count: 0,
+      false_closure_count: 0,
+      closure_scorecard: { closure_events: 0, false_closures: 0, missed_closures: 0, normal_flow_count: 0 },
+      by_horizon: {},
+    },
+    pre_fix_archive: {
+      count: 87,
+      false_closure_count: 21,
+      mae_min: 23.3,
+      within_15m_pct: 27.3,
+      closure_scorecard: { closure_events: 0, false_closures: 21, missed_closures: 0, normal_flow_count: 66 },
+      by_horizon: {
+        night_before: { count: 4, within_15m_pct: 50, mae_min: 28 },
+        morning_of: { count: 6, within_15m_pct: 17, mae_min: 34 },
+      },
+    },
+    closure_scorecard: { closure_events: 0, false_closures: 0, missed_closures: 0, normal_flow_count: 0 },
+    horizon_summary: {},
+    graded_receipts: [
+      { target_date: '2026-12-06', label: 'Breckenridge -> I-70 EB', freeze_tag: 'd0_am', best_window: '5:00 PM - 6:00 PM', predicted_trunk_human: '1h33m', actual_trunk_human: '38m', error_min: -55, is_current_build: false, build_scope: 'pre_fix_archive' },
+    ],
+    pending_calls: [
+      { target_date: '2026-12-07', label: 'I-70 WB -> Breckenridge', best_window: '7:00 AM - 8:00 AM', predicted_trunk_human: '56m', is_current_build: true },
+      { target_date: '2026-12-07', label: 'I-70 WB -> Vail', best_window: '7:00 AM - 8:00 AM', predicted_trunk_human: '1h07m', is_current_build: true },
+    ],
+    daily_summaries: [
+      { date: '2026-12-06', label: 'Vail -> I-70 EB', sentence: 'Called 1h26m, drove 1h07m (-19m)', is_current_build: false, build_scope: 'pre_fix_archive' },
+    ],
+  };
+
+  const scope = summarizeReceiptsScope(awaitingReceipts);
+  assert.equal(scope.mode, 'awaiting_current_build');
+  assert.equal(scope.archiveCount, 87);
+  assert.equal(scope.archiveFalseClosures, 21);
+
+  const subEl = { textContent: '' };
+  const rangeBtn = { textContent: '', setAttribute: () => {}, onclick: null };
+  const bodyEl = { innerHTML: '', querySelectorAll: () => [] };
+  renderReceiptsSheetContent({ rangeBtn, subEl, bodyEl, receipts: awaitingReceipts, rangeKey: 'today' });
+  assert.match(subEl.textContent, /Updated model live · 2 locked calls pending/);
+  assert.match(bodyEl.innerHTML, /Updated model tracking live/);
+  assert.match(bodyEl.innerHTML, /87 pre-fix archive checks \(including 21 false closure calls\)/);
+  assert.match(bodyEl.innerHTML, /Locked Ahead · Updated Model/);
+  assert.match(bodyEl.innerHTML, /Dec 07 · 56m predicted/);
+  assert.match(bodyEl.innerHTML, /Pre-Fix Archive/);
+  assert.match(bodyEl.innerHTML, /\(pre-fix archive\)/);
+
+  const supp = buildReceiptsSupplements(awaitingReceipts);
+  assert.equal(supp.horizonsAreArchive, true);
+  assert.equal(supp.dailyAreArchive, true);
+  assert.equal(supp.dailySummaries[0].sentence, 'Called 1h26m, drove 1h07m (-19m)');
+  assert.match(supp.closureNotice, /Pre-fix archive logged 21 false closure calls/);
+  const { horizonHtml, closureHtml, dailyHtml } = renderReceiptsSupplementsHtml(awaitingReceipts);
+  assert.match(horizonHtml, /Pre-Fix Archive · By Horizon/);
+  assert.match(closureHtml, /21 false closure calls/);
+  assert.match(dailyHtml, /Pre-Fix Archive · Daily Summary/);
+  assert.match(dailyHtml, /Called 1h26m, drove 1h07m \(-19m\)/);
+
+  // Once current-build trips settle alongside a larger archive, plot scores ONLY current-build rows
+  const mixedReceipts = {
+    ...awaitingReceipts,
+    summary: { model_rev: 'e47d5017', metrics_scope: 'current_build', current_build_count: 2, archive_count: 87, archive_false_closure_count: 21 },
+    current_build: { model_rev: 'e47d5017', count: 2, false_closure_count: 0, closure_scorecard: { closure_events: 0, false_closures: 0 } },
+    graded_receipts: [
+      { target_date: '2026-12-06', label: 'I-70 WB -> Breckenridge', best_window: '7:00 AM - 8:00 AM', predicted_trunk_human: '56m', actual_trunk_human: '59m', error_min: 3, is_current_build: true, build_scope: 'current_build' },
+      { target_date: '2026-12-06', label: 'Breckenridge -> I-70 EB', best_window: '5:00 PM - 6:00 PM', predicted_trunk_human: '1h33m', actual_trunk_human: '38m', error_min: -55, is_current_build: false, build_scope: 'pre_fix_archive' },
+    ],
+  };
+  const mixedVm = buildReceiptsViewModel(mixedReceipts, 'today');
+  assert.equal(mixedVm.showingArchive, false);
+  assert.equal(mixedVm.count, 1);
+  assert.equal(mixedVm.maeMin, 3);
+  assert.equal(mixedVm.within15Pct, 100);
+});
+
+test('URL, geohash, GPS, and XSS hardening recover gracefully on garbage params and out-of-Colorado coordinates', () => {
+  // Short query aliases (?r=, ?d=, ?g=, ?day=) work cleanly
+  assert.deepEqual(
+    parseRouteUrl('?r=vail&d=eb&g=9xj5ss&day=2026-12-07'),
+    { resort: 'vail', dir: 'eb', geohash: '9xj5ss', date: '2026-12-07' },
+  );
+
+  // Invalid calendar dates and XSS payloads are cleanly rejected
+  assert.equal(isValidIsoDate('2026-02-31'), false);
+  assert.equal(isValidIsoDate('9999-99-99'), false);
+  assert.equal(isValidIsoDate('2028-02-29'), true);
+  assert.deepEqual(
+    parseRouteUrl('?r=%3Cimg%20src=x%20onerror=alert(1)%3E&d=sideways&g=%22%3E%3Cscript%3E&day=2026-02-31'),
+    { resort: null, dir: null, geohash: null, date: null },
+  );
+
+  // Out-of-Colorado geohashes (NYC dr5reg, Gulf of Guinea s00000, English word "denver") never break origin resolution
+  assert.equal(isInColoradoBounds(39.7392, -104.9903), true);
+  assert.equal(isInColoradoBounds(40.7128, -74.006), false);
+  assert.equal(isInColoradoGeohash('9xj64f'), true);
+  assert.equal(isInColoradoGeohash('dr5reg'), false);
+  assert.equal(isInColoradoGeohash('s00000'), false);
+  assert.equal(isInColoradoGeohash('denver'), false);
+  assert.deepEqual(parseRouteUrl('?breck/wb/dr5reg'), { resort: 'breck', dir: 'wb', geohash: null, date: null });
+  assert.deepEqual(parseRouteUrl('?breck/wb/denver'), { resort: 'breck', dir: 'wb', geohash: null, date: null });
+  assert.equal(hasOutOfRangeGeohashParam('?breck/wb/dr5reg'), true);
+  assert.equal(hasOutOfRangeGeohashParam('?g=s00000'), true);
+  assert.equal(hasOutOfRangeGeohashParam('?breck/wb/denver'), false);
+  assert.equal(hasOutOfRangeGeohashParam('?breck/wb/9xj64f'), false);
+  assert.equal(resolveOriginZone('dr5reg').hubId, 'denver');
+  assert.equal(resolveOriginZone('dr5reg').geohash, '9xj64f');
+  assert.equal(buildShortPath({ resort: 'breck', dir: 'wb', geohash: 'dr5reg' }), '?breck/wb/9xj64f');
+
+  // app.js validates GPS bounds, escapes autocomplete geohash, and avoids inline style attributes
+  const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
+  assert.match(appSrc, /isInColoradoBounds\(latitude,\s*longitude\)/);
+  assert.match(appSrc, /esc\(m\.geohash\)/);
+  assert.equal(appSrc.includes('style="color:var(--muted)'), false);
+});
+
+test('public HTML pages ship complete OpenGraph, Twitter Card, canonical, JSON-LD, and version-pinned assets', () => {
+  const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const ver = swSrc.match(/const ASSET_VERSION = '(\d+)';/)[1];
+  assert.equal(fs.existsSync(path.join(ROOT, 'icons', 'og-card.png')), true);
+
+  for (const rel of ['index.html', 'about.html', 'agents.html', '404.html']) {
+    const html = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.match(html, /<link rel="canonical" href="https:\/\/drive\.ski\//, `${rel} missing canonical`);
+    for (const prop of ['og:type', 'og:site_name', 'og:url', 'og:title', 'og:description', 'og:image', 'og:image:width', 'og:image:height', 'og:image:alt']) {
+      assert.match(html, new RegExp(`property="${prop}"`), `${rel} missing ${prop}`);
+    }
+    for (const name of ['twitter:card', 'twitter:title', 'twitter:description', 'twitter:image', 'twitter:image:alt']) {
+      assert.match(html, new RegExp(`name="${name}"`), `${rel} missing ${name}`);
+    }
+    assert.match(html, /og-card\.png/, `${rel} must reference icons/og-card.png`);
+    const ldMatch = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    assert.ok(ldMatch, `${rel} missing JSON-LD`);
+    const parsedLd = JSON.parse(ldMatch[1]);
+    assert.equal(parsedLd['@context'], 'https://schema.org');
+  }
+
+  // Secondary HTML pages share the same ?v=<ASSET_VERSION> cache-buster as index.html and sw.js
+  for (const rel of ['about.html', 'agents.html']) {
+    const html = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.match(html, new RegExp(`styles/app\\.css\\?v=${ver}`), `${rel} CSS version mismatch`);
+    assert.match(html, new RegExp(`js/analytics\\.js\\?v=${ver}`), `${rel} analytics.js version mismatch`);
+  }
 });

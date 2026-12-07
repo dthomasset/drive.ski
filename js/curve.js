@@ -20,14 +20,16 @@ function esc(str) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function pointColor(pt) {
-  if (pt.status === 'CLOSED' || pt.delayMin >= 33) {
+  const delayMin = Number.isFinite(pt.curveDelayMin) ? pt.curveDelayMin : (Number(pt.delayMin) || 0);
+  if (pt.status === 'CLOSED' || delayMin >= 33) {
     return { stroke: '#dc2626', fill: '#dc2626', op: '0.18' };
   }
-  if (pt.delayMin >= 15 || pt.status === 'CONGESTED') {
+  if (delayMin >= 15 || pt.status === 'CONGESTED') {
     return { stroke: '#d97706', fill: '#d97706', op: '0.14' };
   }
   return { stroke: '#0f766e', fill: '#10b981', op: '0.22' };
@@ -298,7 +300,8 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
         py = Math.max(35, futAnchorY - 8);
       }
     }
-    const peakFill = peakPt.delayMin >= 30 ? '#b91c1c' : '#b45309';
+    const peakDelayMin = Number.isFinite(peakPt.curveDelayMin) ? peakPt.curveDelayMin : (Number(peakPt.delayMin) || 0);
+    const peakFill = peakDelayMin >= 30 ? '#b91c1c' : '#b45309';
     const peakLabel = peakPt.plotForecastS === peakPt.durationS ? peakPt.durationHuman : formatRefHuman(peakPt.plotForecastS);
     peakCoord = { x: px, y: py };
     peakMarkup = `<text x="${px.toFixed(1)}" y="${py.toFixed(1)}" text-anchor="middle" fill="${peakFill}" font-size="11.5" font-weight="600" paint-order="stroke" stroke="#faf9f6" stroke-width="3" stroke-linejoin="round">${esc(peakLabel)}</text>`;
@@ -400,7 +403,7 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
         layers +=
           `<line x1="${splitX.toFixed(1)}" y1="35" x2="${splitX.toFixed(1)}" y2="${yBase}" ` +
           `stroke="#9ca3af" stroke-width="1" stroke-dasharray="2 3" opacity="0.45"/>` +
-          `<text x="${splitX.toFixed(1)}" y="28" text-anchor="middle" fill="#9ca3af" ` +
+          `<text x="${splitX.toFixed(1)}" y="28" text-anchor="middle" fill="#6b7280" ` +
           `font-size="9.5" font-weight="600">Now</text>`;
       }
     }
@@ -494,12 +497,27 @@ export function renderWaveCurve({ host, axis, vm, activePt, isScrubbed, onSelect
         const winLabel = hitGolden.kind === 'early' ? 'early golden window' : hitGolden.kind === 'late' ? 'later golden window' : 'golden window';
         detail = `${detail}, ${winLabel}`;
       }
-      return `<button type="button" class="${cls}" data-hour="${p.hour}" aria-label="Leave at ${esc(p.label)} (${esc(detail)})">${esc(p.shortAxis)}</button>`;
+      return `<button type="button" class="${cls}" data-hour="${p.hour}" aria-pressed="${isOn ? 'true' : 'false'}" aria-label="Leave at ${esc(p.label)} (${esc(detail)})">${esc(p.shortAxis)}</button>`;
     })
     .join('');
 
-  axis.querySelectorAll('.ds-axis-btn').forEach((btn) => {
+  const axisBtns = [...axis.querySelectorAll('.ds-axis-btn')];
+  axisBtns.forEach((btn, idx) => {
     btn.addEventListener('click', () => onSelectHour(Number(btn.dataset.hour)));
+    btn.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
+      e.preventDefault();
+      let nextIdx = idx;
+      if (e.key === 'ArrowLeft') nextIdx = Math.max(0, idx - 1);
+      else if (e.key === 'ArrowRight') nextIdx = Math.min(axisBtns.length - 1, idx + 1);
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = axisBtns.length - 1;
+      const target = axisBtns[nextIdx];
+      if (!target) return;
+      const nextHour = Number(target.dataset.hour);
+      onSelectHour(nextHour);
+      axis.querySelector(`.ds-axis-btn[data-hour="${nextHour}"]`)?.focus();
+    });
   });
 
   return pts;
@@ -529,7 +547,7 @@ export function attachCurveScrub(host, getPoints, onSelectHour) {
 
   host.addEventListener('pointerdown', (e) => {
     dragging = true;
-    host.setPointerCapture(e.pointerId);
+    try { host.setPointerCapture?.(e.pointerId); } catch { /* synthetic or unsupported */ }
     pickAtClientX(e.clientX);
   });
   host.addEventListener('pointermove', (e) => {

@@ -8,84 +8,25 @@
  */
 
 import {
-  AXIS_LIMIT_MIN,
-  HISTOGRAM_MIN_OBS,
   RANGE_META,
-  buildErrorHistogramBins,
-  clusterDotObservations,
   filterItemsByRange,
+  formatShortIsoDay,
   normalizeReceiptItems,
   resolveTodayIso,
   shortTripTitle,
+  summarizeReceiptsScope,
 } from './receipts_data.js';
+import { buildReceiptsPlotSvg } from './receipts_supplements.js';
+
+export { buildReceiptsPlotSvg };
 
 function esc(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function wrapPlotSvg(height, label, bandH, axisY, innerSvg) {
-  const lblY = height - 4;
-  return (
-    `<svg viewBox="0 0 320 ${height}" width="320" height="${height}" role="img" aria-label="${label}">` +
-    `<rect x="88" y="6" width="144" height="${bandH}" rx="6" fill="#ecfdf5"/>` +
-    `<line x1="160" y1="6" x2="160" y2="${6 + bandH}" stroke="#0f766e" stroke-width="1.3" stroke-dasharray="2.5 2.5" opacity="0.5"/>` +
-    `<line x1="12" y1="${axisY}" x2="308" y2="${axisY}" stroke="#d6d3cb" stroke-width="1.3"/>` +
-    innerSvg +
-    `<text x="160" y="${lblY}" text-anchor="middle" fill="#0f766e" font-size="9.5" font-weight="700">Exact</text>` +
-    `<text x="12" y="${lblY}" text-anchor="start" fill="#8b909a" font-size="9">30m faster</text>` +
-    `<text x="308" y="${lblY}" text-anchor="end" fill="#8b909a" font-size="9">30m slower</text>` +
-    `</svg>`
-  );
-}
-
-export function buildReceiptsPlotSvg(errorsMin, rangeKey) {
-  const valid = errorsMin.filter((v) => Number.isFinite(v));
-  const useHistogram = rangeKey !== 'today' && valid.length >= HISTOGRAM_MIN_OBS;
-
-  if (valid.length === 0) {
-    return { mode: 'empty', svg: wrapPlotSvg(56, 'Awaiting graded trips', 32, 22, '') };
-  }
-
-  if (useHistogram) {
-    const bins = buildErrorHistogramBins(valid);
-    const maxCnt = Math.max(1, ...bins.map((b) => b.count));
-    const barsMarkup = bins
-      .map((b) => {
-        if (b.count === 0) return '';
-        const cx = 160 + (b.center / AXIS_LIMIT_MIN) * 144;
-        const bw = 18.5;
-        const bh = Math.max(4, (b.count / maxCnt) * 48);
-        const by = 58 - bh;
-        const fill = b.inTarget ? '#0f766e' : '#d97706';
-        return `<rect x="${(cx - bw / 2).toFixed(1)}" y="${by.toFixed(1)}" width="${bw}" height="${bh.toFixed(1)}" rx="3.5" fill="${fill}" opacity="${b.inTarget ? '0.86' : '0.72'}"/>`;
-      })
-      .join('');
-    return {
-      mode: 'histogram',
-      svg: wrapPlotSvg(74, 'Forecast accuracy histogram across 5-minute bins', 52, 58, barsMarkup),
-    };
-  }
-
-  const bubbles = clusterDotObservations(valid);
-  const dotsMarkup = bubbles
-    .map((b) => {
-      const fill = b.inTarget ? '#0f766e' : '#d97706';
-      const countLbl =
-        b.count >= 2
-          ? `<text x="${b.x.toFixed(1)}" y="29.4" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="700">${b.count}</text>`
-          : '';
-      return `<circle cx="${b.x.toFixed(1)}" cy="26" r="${b.r.toFixed(1)}" fill="${fill}" stroke="#ffffff" stroke-width="2"/>${countLbl}`;
-    })
-    .join('');
-
-  return {
-    mode: 'dots',
-    svg: wrapPlotSvg(62, 'Forecast accuracy dot plot', 38, 26, dotsMarkup),
-  };
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function renderCorridorSummaryRows(items) {
@@ -111,7 +52,27 @@ function renderCorridorSummaryRows(items) {
     .join('');
 }
 
-function renderTodayRows(items, pendingRaw, todayIso) {
+function renderPendingRows(pendingRaw, todayIso, maxRows = 4) {
+  const rows = [];
+  const seen = new Set();
+  for (const p of pendingRaw || []) {
+    const title = shortTripTitle(p.label || p.slug, p.best_window);
+    const key = `${p.target_date || ''}|${title}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (rows.length >= maxRows) break;
+    const dayPrefix = p.target_date && p.target_date !== todayIso ? `${formatShortIsoDay(p.target_date)} · ` : '';
+    rows.push(
+      `<div class="ds-rc-row">` +
+      `<div class="ds-rc-left"><strong>${esc(title)}</strong><span>${esc(dayPrefix)}${esc(p.predicted_trunk_human || '--')} predicted</span></div>` +
+      `<span class="ds-rc-tag ds-rc-tag--wait">Locked</span>` +
+      `</div>`,
+    );
+  }
+  return rows.join('');
+}
+
+function renderTodayRows(items, pendingRaw, todayIso, { includePending = true } = {}) {
   const rows = [];
   for (const it of items) {
     if (rows.length >= 6) break;
@@ -125,19 +86,9 @@ function renderTodayRows(items, pendingRaw, todayIso) {
     );
   }
 
-  const seenPend = new Set();
-  for (const p of pendingRaw || []) {
-    if (p.target_date && p.target_date !== todayIso) continue;
-    const title = shortTripTitle(p.label || p.slug, p.best_window);
-    if (seenPend.has(title)) continue;
-    seenPend.add(title);
-    if (rows.length >= 6) break;
-    rows.push(
-      `<div class="ds-rc-row">` +
-      `<div class="ds-rc-left"><strong>${esc(title)}</strong><span>${esc(p.predicted_trunk_human || '--')} predicted</span></div>` +
-      `<span class="ds-rc-tag ds-rc-tag--wait">Locked</span>` +
-      `</div>`,
-    );
+  if (includePending && rows.length < 6) {
+    const pendHtml = renderPendingRows(pendingRaw, todayIso, 6 - rows.length);
+    if (pendHtml) rows.push(pendHtml);
   }
   return rows.join('');
 }
@@ -145,8 +96,13 @@ function renderTodayRows(items, pendingRaw, todayIso) {
 export function buildReceiptsViewModel(receipts, rangeKey = 'today') {
   const safeRange = RANGE_META[rangeKey] ? rangeKey : 'today';
   const todayIso = resolveTodayIso(receipts);
+  const scope = summarizeReceiptsScope(receipts);
   const allItems = normalizeReceiptItems(receipts);
-  const items = filterItemsByRange(allItems, safeRange, todayIso);
+  const currentPool = allItems.filter((it) => it.isCurrentBuild);
+  const archivePool = allItems.filter((it) => !it.isCurrentBuild);
+  const showingArchive = currentPool.length === 0 && archivePool.length > 0;
+  const activePool = showingArchive ? archivePool : currentPool;
+  const items = filterItemsByRange(activePool, safeRange, todayIso);
   const errors = items.map((x) => x.errorMin);
   const plot = buildReceiptsPlotSvg(errors, safeRange);
 
@@ -159,6 +115,8 @@ export function buildReceiptsViewModel(receipts, rangeKey = 'today') {
     rangeKey: safeRange,
     rangeLabel: RANGE_META[safeRange].label,
     todayIso,
+    scope,
+    showingArchive,
     items,
     count,
     within15Count,
@@ -181,6 +139,9 @@ export function renderReceiptsSheetContent({
 }) {
   if (!bodyEl) return;
   const vm = buildReceiptsViewModel(receipts, rangeKey);
+  const { scope } = vm;
+  const isAwaiting = scope.mode === 'awaiting_current_build';
+  const isArchiveDominant = scope.mode === 'archive_dominant';
 
   if (rangeBtn) {
     rangeBtn.textContent = vm.rangeLabel;
@@ -190,10 +151,19 @@ export function renderReceiptsSheetContent({
     };
   }
   if (subEl) {
-    subEl.textContent =
-      vm.rangeKey === 'today'
-        ? 'Locked calls vs. actual highway times'
-        : `${vm.count} graded ${vm.count === 1 ? 'trip' : 'trips'} · locked before departure`;
+    if (isAwaiting) {
+      subEl.textContent =
+        scope.pendingCount > 0
+          ? `Updated model live · ${scope.pendingCount} locked ${scope.pendingCount === 1 ? 'call' : 'calls'} pending`
+          : 'Updated model live · awaiting first settled trips';
+    } else if (isArchiveDominant) {
+      subEl.textContent = `${scope.currentBuildCount} updated-model ${scope.currentBuildCount === 1 ? 'check' : 'checks'} · ${scope.archiveCount} pre-fix archived`;
+    } else {
+      subEl.textContent =
+        vm.rangeKey === 'today'
+          ? 'Locked calls vs. actual highway times'
+          : `${vm.count} graded ${vm.count === 1 ? 'trip' : 'trips'} · locked before departure`;
+    }
   }
 
   const pickerHtml = showPicker
@@ -207,29 +177,59 @@ export function renderReceiptsSheetContent({
       `</div>`
     : '';
 
+  const scopeBannerHtml =
+    scope.statusNote
+      ? `<div class="ds-note-box ds-rc-scope-note">` +
+        `<strong>${isAwaiting ? 'Updated model tracking live.' : 'Early updated-model sample.'}</strong> ` +
+        `${esc(scope.statusNote)}` +
+        `</div>`
+      : '';
+
+  const pendingCalls = Array.isArray(receipts?.pending_calls) ? receipts.pending_calls : [];
+  const showSeparatePending = isAwaiting && pendingCalls.length > 0;
+  const pendingSectionHtml = showSeparatePending
+    ? `<div class="ds-rc-locked-sec">` +
+      `<div class="ds-sec-lbl"><span>Locked Ahead · Updated Model</span><span class="ds-sec-lbl__meta">${pendingCalls.length} pending</span></div>` +
+      renderPendingRows(pendingCalls, vm.todayIso, 4) +
+      `</div>`
+    : '';
+
+  const archiveHeaderMeta =
+    vm.showingArchive && scope.archiveCount > 0
+      ? `${scope.archiveCount} legacy${scope.archiveFalseClosures > 0 ? ` · ${scope.archiveFalseClosures} false closures` : ''}`
+      : '';
+  const plotSectionHead = vm.showingArchive
+    ? `<div class="ds-sec-lbl"><span>Pre-Fix Archive</span>${archiveHeaderMeta ? `<span class="ds-sec-lbl__meta">${esc(archiveHeaderMeta)}</span>` : ''}</div>`
+    : '';
+
   let sumLeft = 'Awaiting settled trips';
-  let sumRight = `${(receipts?.pending_calls || []).length} locked ahead`;
+  let sumRight = `${pendingCalls.length} locked ahead`;
   if (vm.count > 0) {
+    const scopeTag = vm.showingArchive ? ' (pre-fix archive)' : '';
     sumLeft =
       vm.rangeKey === 'today'
-        ? `<strong>${vm.within15Count} of ${vm.count}</strong> within 15m`
-        : `<strong>${vm.within15Pct}%</strong> within 15m`;
+        ? `<strong>${vm.within15Count} of ${vm.count}</strong> within 15m${scopeTag}`
+        : `<strong>${vm.within15Pct}%</strong> within 15m${scopeTag}`;
     sumRight = `Typical miss ±${vm.maeMin}m`;
   }
 
-  const listTitle = vm.rangeKey === 'today' ? 'Latest Checks' : 'By Corridor';
+  const baseListTitle = vm.rangeKey === 'today' ? 'Latest Checks' : 'By Corridor';
+  const listTitle = vm.showingArchive ? `Pre-Fix Archive · ${baseListTitle}` : baseListTitle;
   const rowsHtml =
     vm.rangeKey === 'today'
-      ? renderTodayRows(vm.items, receipts?.pending_calls, vm.todayIso)
+      ? renderTodayRows(vm.items, pendingCalls, vm.todayIso, { includePending: !showSeparatePending })
       : vm.count > 0
         ? renderCorridorSummaryRows(vm.items)
         : `<p class="ds-hint">No graded trips in this window yet.</p>`;
 
   bodyEl.innerHTML =
     pickerHtml +
-    `<div>` +
+    scopeBannerHtml +
+    pendingSectionHtml +
+    `<div class="ds-rc-plot-sec">` +
+    plotSectionHead +
     `<div class="ds-rc-plot">${vm.plotSvg}</div>` +
-    `<div class="ds-rc-sum"><span>${sumLeft}</span><span>${esc(sumRight)}</span></div>` +
+    `<div class="ds-rc-sum${vm.showingArchive ? ' ds-rc-sum--archive' : ''}"><span>${sumLeft}</span><span>${esc(sumRight)}</span></div>` +
     `</div>` +
     `<div>` +
     `<div class="ds-sec-lbl"><span>${esc(listTitle)}</span></div>` +

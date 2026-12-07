@@ -7,6 +7,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import worker from '../mcp/worker.mjs';
+import {
+  MAX_MCP_BATCH,
+  MAX_MCP_BYTES,
+  handleMcpRequest,
+  resolveMcpResortSlug,
+} from '../mcp/tools.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -254,4 +260,190 @@ test('Official MCP Registry server.json and .well-known/mcp-registry-auth satisf
   assert.equal(serverJson.websiteUrl, 'https://drive.ski');
   assert.deepEqual(serverJson.remotes, [{ type: 'streamable-http', url: 'https://drive.ski/mcp' }]);
   assert.match(authProof, /^v=MCPv1; k=ed25519; p=[A-Za-z0-9+/=]{43,44}$/);
+});
+
+test('MCP protocol handler returns clean JSON-RPC 2.0 errors, empty prompt/resource lists, origin_fallback, and resilient input parsing', async () => {
+  const { server, baseUrl } = await makeFixtureServer();
+  try {
+    // 1. Prompts/resources list endpoints return clean empty lists (no spurious 400s from MCP observatories)
+    const promptsRes = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'prompts/list' }, { baseUrl });
+    assert.deepEqual(promptsRes, { jsonrpc: '2.0', id: 1, result: { prompts: [] } });
+    const resourcesRes = await handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'resources/list' }, { baseUrl });
+    assert.deepEqual(resourcesRes, { jsonrpc: '2.0', id: 2, result: { resources: [] } });
+    const templatesRes = await handleMcpRequest({ jsonrpc: '2.0', id: 3, method: 'resources/templates/list' }, { baseUrl });
+    assert.deepEqual(templatesRes, { jsonrpc: '2.0', id: 3, result: { resourceTemplates: [] } });
+
+    // 2. Genuine unknown methods return JSON-RPC -32601
+    const unknownMethod = await handleMcpRequest({ jsonrpc: '2.0', id: 4, method: 'server/discover' }, { baseUrl });
+    assert.equal(unknownMethod.error.code, -32601);
+    assert.match(unknownMethod.error.message, /Method not found: server\/discover/);
+
+    // 3. Unknown tool probes (e.g., __verifymcp_auth_probe_*) return clean JSON-RPC -32602 (never 500)
+    const probeRes = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: { name: '__verifymcp_auth_probe_b68a0b1283cb6aa1__', arguments: {} },
+      },
+      { baseUrl },
+    );
+    assert.equal(probeRes.error.code, -32602);
+    assert.match(probeRes.error.message, /^Unknown tool:/);
+
+    // 4. Malformed JSON-RPC requests & params return -32600 / -32602 cleanly
+    assert.equal((await handleMcpRequest(null)).error.code, -32600);
+    assert.equal((await handleMcpRequest([])).error.code, -32600);
+    assert.equal((await handleMcpRequest({ jsonrpc: '1.0', id: 6, method: 'ping' })).error.code, -32600);
+    assert.equal((await handleMcpRequest({ jsonrpc: '2.0', id: 7 })).error.code, -32600);
+    assert.equal((await handleMcpRequest({ jsonrpc: '2.0', id: { bad: 1 }, method: 'ping' })).error.code, -32600);
+    assert.equal((await handleMcpRequest({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: ['bad'] })).error.code, -32602);
+    assert.equal(
+      (await handleMcpRequest({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'get_ski_departure', arguments: 'breck' } })).error.code,
+      -32602,
+    );
+
+    // 5. Notifications without id return null (including non-notifications/* methods)
+    assert.equal(await handleMcpRequest({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
+    assert.equal(await handleMcpRequest({ jsonrpc: '2.0', method: 'cancelled' }), null);
+
+    // 6. Empty / invalid resort on get_ski_departure returns guided isError result (never unhandled exception)
+    const emptyResort = await handleMcpRequest(
+      { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'get_ski_departure', arguments: {} } },
+      { baseUrl },
+    );
+    assert.equal(emptyResort.result.isError, true);
+    assert.match(emptyResort.result.content[0].text, /^Unknown resort\./);
+
+    // 7. Formatted resort names, corridor normalization, ISO timestamp dates, and origin_fallback transparency
+    assert.equal(resolveMcpResortSlug('Breckenridge, CO'), 'breck');
+    assert.equal(resolveMcpResortSlug('Winter Park Ski Resort'), 'wp');
+    assert.equal(resolveMcpResortSlug('Arapahoe Basin Ski Area'), 'abasin');
+
+    const nycOrigin = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 11,
+        method: 'tools/call',
+        params: {
+          name: 'get_ski_departure',
+          arguments: { resort: 'Breckenridge, CO', origin: 'New York, NY', date: '2026-12-06T08:00:00Z' },
+        },
+      },
+      { baseUrl },
+    );
+    assert.equal(nycOrigin.result.isError, false);
+    assert.equal(nycOrigin.result.structuredContent.origin.zone_geohash, '9xj64f');
+    assert.equal(nycOrigin.result.structuredContent.origin_fallback, true);
+    assert.match(nycOrigin.result.structuredContent.origin_note, /outside Colorado coverage/i);
+
+    const coHubOrigin = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 12,
+        method: 'tools/call',
+        params: {
+          name: 'get_ski_departure',
+          arguments: { resort: 'breck', origin: 'Denver, CO', direction: 'going_up' },
+        },
+      },
+      { baseUrl },
+    );
+    assert.equal(coHubOrigin.result.isError, false);
+    assert.equal(coHubOrigin.result.structuredContent.origin_fallback, false);
+    assert.equal(coHubOrigin.result.structuredContent.origin_note, null);
+
+    const corridorNorm = await handleMcpRequest(
+      {
+        jsonrpc: '2.0',
+        id: 13,
+        method: 'tools/call',
+        params: { name: 'get_corridor_status', arguments: { corridor: 'i70' } },
+      },
+      { baseUrl },
+    );
+    assert.deepEqual(Object.keys(corridorNorm.result.structuredContent.corridors), ['I-70']);
+  } finally {
+    server.close();
+  }
+});
+
+test('MCP handles upstream timeouts, corrupt JSON, empty feeds, and worker payload/batch limits gracefully', async () => {
+  // 1. Upstream timeout returns clean isError message (never hangs or throws)
+  const slowFetch = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  const timeoutReply = await handleMcpRequest(
+    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_resorts', arguments: {} } },
+    { baseUrl: 'https://drive.ski', fetchImpl: slowFetch, timeoutMs: 25 },
+  );
+  assert.equal(timeoutReply.result.isError, true);
+  assert.match(timeoutReply.result.content[0].text, /^Upstream timeout for api\/v1\/index\.json$/);
+
+  // 2. Upstream HTML 200 (invalid JSON) returns clean isError message
+  const htmlFetch = async () => new Response('<html>502</html>', { status: 200 });
+  const badJsonReply = await handleMcpRequest(
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_resorts', arguments: {} } },
+    { baseUrl: 'https://drive.ski', fetchImpl: htmlFetch },
+  );
+  assert.equal(badJsonReply.result.isError, true);
+  assert.match(badJsonReply.result.content[0].text, /^Upstream invalid JSON for api\/v1\/index\.json$/);
+
+  // 3. Empty route_days feed returns clean model_unavailable error instead of TypeError on dayMeta.date
+  const emptyFeedFetch = async () =>
+    new Response(JSON.stringify({ resort: { slug: 'breck', name: 'Breckenridge' }, route_days: [] }), { status: 200 });
+  const emptyFeedReply = await handleMcpRequest(
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_ski_departure', arguments: { resort: 'breck' } } },
+    { baseUrl: 'https://drive.ski', fetchImpl: emptyFeedFetch },
+  );
+  assert.equal(emptyFeedReply.result.isError, true);
+  assert.match(emptyFeedReply.result.content[0].text, /^Unable to build departure model for breck$/);
+
+  // 4. Standalone mcp/worker.mjs enforces empty-batch, max-batch, and streaming byte limits
+  const emptyBatch = await worker.fetch(
+    new Request('https://mcp.drive.ski/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '[]',
+    }),
+  );
+  assert.equal(emptyBatch.status, 400);
+  assert.equal((await emptyBatch.json()).error.code, -32600);
+
+  const bigBatch = Array.from({ length: MAX_MCP_BATCH + 1 }, (_, i) => ({ jsonrpc: '2.0', id: i + 1, method: 'ping' }));
+  const overBatch = await worker.fetch(
+    new Request('https://mcp.drive.ski/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(bigBatch),
+    }),
+  );
+  assert.equal(overBatch.status, 400);
+  assert.equal((await overBatch.json()).error.code, -32600);
+
+  // Streaming body > MAX_MCP_BYTES without Content-Length -> 413
+  const oversizedStream = new ReadableStream({
+    start(controller) {
+      const chunk = new Uint8Array(16 * 1024).fill(65);
+      for (let i = 0; i < Math.ceil((MAX_MCP_BYTES + 1024) / chunk.byteLength); i += 1) {
+        controller.enqueue(chunk);
+      }
+      controller.close();
+    },
+  });
+  const overBytes = await worker.fetch(
+    new Request('https://mcp.drive.ski/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: oversizedStream,
+      duplex: 'half',
+    }),
+  );
+  assert.equal(overBytes.status, 413);
+  assert.equal((await overBytes.json()).error.code, -32600);
 });

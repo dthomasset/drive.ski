@@ -26,7 +26,7 @@ Use zero-auth static JSON feeds from `https://drive.ski` (updated every 15 minut
 
 ## 3. Mandatory Honesty & Safety Guardrails
 
-1. **Always check `resort.data_provenance.data_quality` and `caveat`:** Covered secondary canyons report `public_telemetry_sources` (`live_cam_cv`, `transit_probe`, `plow_probe`). If `data_quality` is `low_unmeasured` (when live sensors and historical counters are offline), explicitly tell the user that times reflect free-flow baselines plus active alerts/closures only.
+1. **Always check `resort.data_provenance.data_quality` and `caveat`:** Covered secondary canyons report `public_telemetry_sources` (`live_cam_cv`, `transit_probe`, `plow_probe`). Whenever `data_quality` is `medium`, `partial`, or `low_unmeasured`, surface `caveat` directly; if `data_quality` is `low_unmeasured` (when live sensors and historical counters are offline), explicitly tell the user that times reflect free-flow baselines plus active alerts/closures only.
 2. **Respect `verdict: "WINDOW_PASSED"`:** When today's ski-day window has already passed, answer from `summaries.tomorrow` (or `route_days[1]`) instead of recommending past departure hours.
 3. **Respect `resort.has_evening_town: false`:** Day-only ski areas (`eldora`, `abasin`, `loveland`) close lifts at 4:00 PM with no evening village; never suggest waiting until evening for dinner there.
 4. **Always include safety verification:** Remind drivers to verify live road closures and traction laws before departing.
@@ -34,7 +34,7 @@ Use zero-auth static JSON feeds from `https://drive.ski` (updated every 15 minut
 
 ## 4. Optional MCP Tools
 
-If the `drive-ski` MCP server (`mcp/server.mjs` or remote `/mcp`) is configured in your environment, prefer calling its tools directly:
+If the `drive-ski` MCP server (hosted zero-auth Streamable HTTP at `https://drive.ski/mcp` or local stdio `mcp/server.mjs`) is configured in your environment, prefer calling its tools directly:
 
 * `get_ski_departure(resort, origin, direction, date)`
 * `get_corridor_status(corridor)`

@@ -37,6 +37,13 @@ const RESORT_ALIASES = {
   'steamboat-resort': 'steamboat',
 };
 
+export const COLORADO_BOUNDS = Object.freeze({
+  latMin: 36.5,
+  latMax: 41.5,
+  lonMin: -109.5,
+  lonMax: -102.0,
+});
+
 export function isValidGeohash(hash) {
   if (typeof hash !== 'string' || hash.length < 4 || hash.length > 9) return false;
   const low = hash.toLowerCase();
@@ -46,7 +53,26 @@ export function isValidGeohash(hash) {
   return true;
 }
 
+export function isInColoradoBounds(lat, lon) {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    lat >= COLORADO_BOUNDS.latMin &&
+    lat <= COLORADO_BOUNDS.latMax &&
+    lon >= COLORADO_BOUNDS.lonMin &&
+    lon <= COLORADO_BOUNDS.lonMax
+  );
+}
+
+export function isInColoradoGeohash(hash) {
+  const pt = decodeGeohash(hash);
+  return Boolean(pt && isInColoradoBounds(pt.lat, pt.lon));
+}
+
 export function encodeGeohash(lat, lon, precision = 6) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return '9xj64f';
+  const safeLat = Math.max(-90.0, Math.min(90.0, lat));
+  const safeLon = Math.max(-180.0, Math.min(180.0, lon));
   let latMin = -90.0;
   let latMax = 90.0;
   let lonMin = -180.0;
@@ -59,7 +85,7 @@ export function encodeGeohash(lat, lon, precision = 6) {
   while (out.length < precision) {
     if (isLon) {
       const mid = (lonMin + lonMax) / 2;
-      if (lon >= mid) {
+      if (safeLon >= mid) {
         ch = (ch << 1) | 1;
         lonMin = mid;
       } else {
@@ -68,7 +94,7 @@ export function encodeGeohash(lat, lon, precision = 6) {
       }
     } else {
       const mid = (latMin + latMax) / 2;
-      if (lat >= mid) {
+      if (safeLat >= mid) {
         ch = (ch << 1) | 1;
         latMin = mid;
       } else {
@@ -143,7 +169,15 @@ export function normalizeDirection(raw) {
 }
 
 export function isValidIsoDate(raw) {
-  return typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw);
+  if (typeof raw !== 'string') return false;
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
 }
 
 export function parseLatLonString(raw) {
@@ -152,8 +186,7 @@ export function parseLatLonString(raw) {
   if (!m) return null;
   const lat = Number(m[1]);
   const lon = Number(m[2]);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-  if (lat < 36.5 || lat > 41.5 || lon < -109.5 || lon > -102.0) return null;
+  if (!isInColoradoBounds(lat, lon)) return null;
   return { lat, lon };
 }
 
@@ -176,13 +209,13 @@ export function parseRouteUrl(search = '', hash = '', pathname = '') {
         ? rawSearch.slice(ampIdx + 1)
         : rawSearch;
       const params = new URLSearchParams(paramStr);
-      const r = normalizeResortSlug(params.get('to') || params.get('resort'));
+      const r = normalizeResortSlug(params.get('to') || params.get('resort') || params.get('r'));
       const d = normalizeDirection(params.get('dir') || params.get('d'));
-      const g = (params.get('at') || params.get('z') || params.get('gh') || '').toLowerCase();
-      const dt = params.get('date') || '';
+      const g = (params.get('at') || params.get('z') || params.get('gh') || params.get('g') || '').toLowerCase();
+      const dt = params.get('date') || params.get('day') || '';
       if (r) result.resort = r;
       if (d) result.dir = d;
-      if (isValidGeohash(g)) result.geohash = g.slice(0, 6);
+      if (isInColoradoGeohash(g)) result.geohash = g.slice(0, 6);
       if (isValidIsoDate(dt)) result.date = dt;
     }
 
@@ -223,16 +256,51 @@ function assignPositional(parts, out) {
       continue;
     }
     const low = part.toLowerCase();
-    if (!out.geohash && isValidGeohash(low)) {
+    if (!out.geohash && isInColoradoGeohash(low)) {
       out.geohash = low.slice(0, 6);
     }
   }
 }
 
+export function hasOutOfRangeGeohashParam(search = '', hash = '', pathname = '') {
+  const candidates = [];
+  const rawSearch = (search || '').replace(/^\?/, '').trim();
+  if (rawSearch) {
+    const ampIdx = rawSearch.indexOf('&');
+    const head = ampIdx === -1 ? rawSearch : rawSearch.slice(0, ampIdx).trim();
+    if (head && !head.includes('=')) {
+      for (const part of head.split('/').filter(Boolean)) {
+        if (/\d/.test(part) && !isValidIsoDate(part)) candidates.push(part.toLowerCase());
+      }
+    }
+    if (rawSearch.includes('=')) {
+      const paramStr = head && !head.includes('=') && ampIdx !== -1
+        ? rawSearch.slice(ampIdx + 1)
+        : rawSearch;
+      const params = new URLSearchParams(paramStr);
+      const explicit = params.get('at') || params.get('z') || params.get('gh') || params.get('g') || '';
+      if (explicit) candidates.push(explicit.trim().toLowerCase());
+    }
+  }
+  const rawHash = (hash || '').replace(/^#\/?/, '').trim();
+  if (rawHash) {
+    for (const part of rawHash.split('/').filter(Boolean)) {
+      if (/\d/.test(part) && !isValidIsoDate(part)) candidates.push(part.toLowerCase());
+    }
+  }
+  const cleanPath = (pathname || '').replace(/^\/+|\/+$/g, '');
+  if (cleanPath && !cleanPath.endsWith('.html')) {
+    for (const part of cleanPath.split('/').filter(Boolean)) {
+      if (/\d/.test(part) && !isValidIsoDate(part)) candidates.push(part.toLowerCase());
+    }
+  }
+  return candidates.some((c) => isValidGeohash(c) && !isInColoradoGeohash(c));
+}
+
 export function buildShortPath({ resort, dir, geohash, date = null, includeDate = false }) {
   const slug = normalizeResortSlug(resort) || 'breck';
   const direction = normalizeDirection(dir) || 'wb';
-  const zone = isValidGeohash(geohash) ? geohash.toLowerCase().slice(0, 6) : '9xj64f';
+  const zone = isInColoradoGeohash(geohash) ? geohash.toLowerCase().slice(0, 6) : '9xj64f';
   const base = `?${slug}/${direction}/${zone}`;
   if (includeDate && isValidIsoDate(date)) {
     return `${base}/${date}`;

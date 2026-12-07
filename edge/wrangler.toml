@@ -5,6 +5,10 @@ compatibility_date = "2026-01-01"
 [vars]
 DRIVE_SKI_BASE_URL = "https://drive.ski"
 LOG_PASSTHROUGH = "1"
+LOG_BEACONS = "1"
+# Optional viral shedding knob: set BEACON_SAMPLE_RATE = "0.25" under extreme surge.
+# Operational note: routing `/` and `/api/*` requires Workers Paid ($5/mo, 10M req/mo +
+# 50M D1 rows/mo) and Fail-Open route mode in Cloudflare Dashboard before HN/press surges.
 
 [[d1_databases]]
 binding = "ANALYTICS_DB"
