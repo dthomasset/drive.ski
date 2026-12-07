@@ -5,8 +5,10 @@
  * cookies, and zero raw IP storage:
  *   1. POST /_p      -> First-party human analytics beacon ingest into D1
  *   2. GET/POST /mcp -> Live Streamable HTTP MCP server + D1 tool telemetry
- *   3. Pass-through  -> Non-blocking fail-open LLM/agent fetch telemetry on
- *                       /api/*, /llms.txt, /SKILL.md, /openapi.json, /.well-known/*
+ *   3. Pass-through  -> Non-blocking fail-open AI agent, crawler, and dark-social
+ *                       unfurler telemetry on discovery/API/HTML surfaces
+ *                       (human HTML browser requests pass straight through with
+ *                       zero buffering and zero D1 writes).
  */
 
 import { SERVER_INFO, TOOL_DEFINITIONS, handleMcpRequest } from '../mcp/tools.mjs';
@@ -28,6 +30,20 @@ const MCP_CORS_HEADERS = {
   'Access-Control-Expose-Headers': 'Mcp-Session-Id',
 };
 
+const PASSTHROUGH_EXACT_PATHS = new Set([
+  '/',
+  '/index.html',
+  '/agents.html',
+  '/about.html',
+  '/llms.txt',
+  '/SKILL.md',
+  '/openapi.json',
+  '/robots.txt',
+  '/sitemap.xml',
+  '/server.json',
+  '/mcp/manifest.json',
+]);
+
 function beaconHeaders(allowedOrigin) {
   const headers = {
     'Cache-Control': 'no-store',
@@ -46,9 +62,15 @@ function isAllowedBeaconContentType(ct) {
   return lower.startsWith('text/plain') || lower.startsWith('application/json');
 }
 
-function scheduleFailOpenLog(env, ctx, rows) {
-  if (!env?.ANALYTICS_DB || !rows || rows.length === 0) return;
-  const work = insertEdgeEvents(env.ANALYTICS_DB, rows).catch(() => 0);
+function scheduleFailOpenWork(env, ctx, buildRowsFn) {
+  if (!env?.ANALYTICS_DB) return;
+  const work = Promise.resolve()
+    .then(buildRowsFn)
+    .then((rows) => {
+      if (!rows || rows.length === 0) return 0;
+      return insertEdgeEvents(env.ANALYTICS_DB, rows);
+    })
+    .catch(() => 0);
   if (ctx && typeof ctx.waitUntil === 'function') {
     ctx.waitUntil(work);
   }
@@ -116,7 +138,7 @@ async function handleBeacon(request, env, nowMs) {
   return new Response(null, { status: 204, headers: beaconHeaders(originCheck.allowedOrigin) });
 }
 
-async function handleMcp(request, env, ctx, fetchImpl, nowMs) {
+async function handleMcp(request, env, ctx, fetchImpl, nowMs, startedAt) {
   const baseUrl = env?.DRIVE_SKI_BASE_URL || 'https://drive.ski';
   const internalSecret = String(env?.INTERNAL_SECRET || '').trim();
   const isInternalProbe = isAuthenticatedInternalRequest(request, internalSecret);
@@ -134,7 +156,8 @@ async function handleMcp(request, env, ctx, fetchImpl, nowMs) {
 
   if (request.method === 'GET') {
     if (!isInternalProbe) {
-      scheduleFailOpenLog(env, ctx, buildMcpEvents(request, null, null, 200, nowMs));
+      const durationMs = Math.max(0, Date.now() - startedAt);
+      scheduleFailOpenWork(env, ctx, () => buildMcpEvents(request, null, null, 200, nowMs, { env, durationMs }));
     }
     return new Response(
       JSON.stringify(
@@ -174,8 +197,9 @@ async function handleMcp(request, env, ctx, fetchImpl, nowMs) {
       (r) => r !== null,
     );
     const status = replies.length === 0 ? 202 : 200;
+    const durationMs = Math.max(0, Date.now() - startedAt);
     if (!isInternalProbe) {
-      scheduleFailOpenLog(env, ctx, buildMcpEvents(request, body, replies, status, nowMs));
+      scheduleFailOpenWork(env, ctx, () => buildMcpEvents(request, body, replies, status, nowMs, { env, durationMs }));
     }
     if (replies.length === 0) return new Response(null, { status: 202, headers: MCP_CORS_HEADERS });
     return new Response(JSON.stringify(replies), {
@@ -186,8 +210,9 @@ async function handleMcp(request, env, ctx, fetchImpl, nowMs) {
 
   const reply = await handleMcpRequest(body, { baseUrl, fetchImpl: internalFetch });
   const status = reply === null ? 202 : 200;
+  const durationMs = Math.max(0, Date.now() - startedAt);
   if (!isInternalProbe) {
-    scheduleFailOpenLog(env, ctx, buildMcpEvents(request, body, reply, status, nowMs));
+    scheduleFailOpenWork(env, ctx, () => buildMcpEvents(request, body, reply, status, nowMs, { env, durationMs }));
   }
   if (reply === null) return new Response(null, { status: 202, headers: MCP_CORS_HEADERS });
   return new Response(JSON.stringify(reply), {
@@ -196,15 +221,22 @@ async function handleMcp(request, env, ctx, fetchImpl, nowMs) {
   });
 }
 
-async function handlePassthrough(pathname, request, env, ctx, fetchImpl, nowMs) {
+async function handlePassthrough(pathname, request, env, ctx, fetchImpl, nowMs, startedAt) {
+  // Forward untouched to origin with zero HTML/body buffering.
   const response = await fetchImpl(request);
   if (String(env?.LOG_PASSTHROUGH ?? '1') === '0') return response;
   if (request.method !== 'GET' && request.method !== 'HEAD') return response;
 
   const decision = shouldLogPassthrough(pathname, request, String(env?.INTERNAL_SECRET || '').trim());
   if (decision.log) {
-    const row = buildPassthroughEvent(pathname, request, response.status, decision.isFirstPartyPwa, nowMs);
-    scheduleFailOpenLog(env, ctx, [row]);
+    const durationMs = Math.max(0, Date.now() - startedAt);
+    scheduleFailOpenWork(env, ctx, async () => [
+      await buildPassthroughEvent(pathname, request, response.status, decision.isFirstPartyPwa, nowMs, {
+        env,
+        durationMs,
+        eventName: decision.eventName || 'agent_api_fetch',
+      }),
+    ]);
   }
   return response;
 }
@@ -215,21 +247,20 @@ export function createEdgeHandler({ fetchImpl = fetch, nowFn = () => Date.now() 
       const url = new URL(request.url);
       const pathname = url.pathname;
       const nowMs = nowFn();
+      const startedAt = Date.now();
 
       if (pathname === '/_p') {
         return handleBeacon(request, env, nowMs);
       }
       if (pathname === '/mcp') {
-        return handleMcp(request, env, ctx, fetchImpl, nowMs);
+        return handleMcp(request, env, ctx, fetchImpl, nowMs, startedAt);
       }
       if (
         pathname.startsWith('/api/') ||
-        pathname === '/llms.txt' ||
-        pathname === '/SKILL.md' ||
-        pathname === '/openapi.json' ||
-        pathname.startsWith('/.well-known/')
+        pathname.startsWith('/.well-known/') ||
+        PASSTHROUGH_EXACT_PATHS.has(pathname)
       ) {
-        return handlePassthrough(pathname, request, env, ctx, fetchImpl, nowMs);
+        return handlePassthrough(pathname, request, env, ctx, fetchImpl, nowMs, startedAt);
       }
       return fetchImpl(request);
     },

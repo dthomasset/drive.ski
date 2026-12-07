@@ -180,11 +180,11 @@ test('stdio MCP server handles initialize, tools/list, and all 4 tools cleanly',
       assert.equal(tool.annotations.openWorldHint, true);
     }
 
-    // 80302 resolves to Boulder ZIP (9xj5sk) -> picks US-6 Clear Creek
+    // 80302 resolves to Boulder ZIP (9xj5sk) -> picks US-6 Clear Creek with utm_source=mcp attribution
     const depZip = byId[3].result.structuredContent;
     assert.equal(depZip.origin.zone_geohash, '9xj5sk');
     assert.equal(depZip.recommended_route, 'US-6 Clear Creek');
-    assert.equal(depZip.short_url, 'https://drive.ski/?breck/wb/9xj5sk');
+    assert.equal(depZip.short_url, 'https://drive.ski/?to=breck&dir=wb&at=9xj5sk&utm_source=mcp');
 
     // "denver" (6 valid Base32 chars!) MUST resolve to Denver (9xj64f), NOT a random geohash!
     const depDenver = byId[4].result.structuredContent;

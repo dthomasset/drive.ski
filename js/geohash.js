@@ -161,21 +161,31 @@ export function parseRouteUrl(search = '', hash = '', pathname = '') {
   const result = { resort: null, dir: null, geohash: null, date: null };
 
   const rawSearch = (search || '').replace(/^\?/, '').trim();
-  if (rawSearch && !rawSearch.includes('=')) {
-    assignPositional(rawSearch.split('/').filter(Boolean), result);
-    if (result.resort || result.dir || result.geohash) return result;
-  }
+  if (rawSearch) {
+    // Support positional short links even when attribution query parameters are
+    // appended (e.g., `?breck/wb/9xj62t&utm_source=chatgpt.com` or
+    // `?breck/wb/9xj62t/2026-12-07&utm_source=mcp`).
+    const ampIdx = rawSearch.indexOf('&');
+    const head = ampIdx === -1 ? rawSearch : rawSearch.slice(0, ampIdx).trim();
+    if (head && !head.includes('=')) {
+      assignPositional(head.split('/').filter(Boolean), result);
+    }
 
-  if (rawSearch.includes('=')) {
-    const params = new URLSearchParams(rawSearch);
-    const r = normalizeResortSlug(params.get('to') || params.get('resort'));
-    const d = normalizeDirection(params.get('dir') || params.get('d'));
-    const g = (params.get('at') || params.get('z') || params.get('gh') || '').toLowerCase();
-    const dt = params.get('date') || '';
-    if (r) result.resort = r;
-    if (d) result.dir = d;
-    if (isValidGeohash(g)) result.geohash = g.slice(0, 6);
-    if (isValidIsoDate(dt)) result.date = dt;
+    if (rawSearch.includes('=')) {
+      const paramStr = head && !head.includes('=') && ampIdx !== -1
+        ? rawSearch.slice(ampIdx + 1)
+        : rawSearch;
+      const params = new URLSearchParams(paramStr);
+      const r = normalizeResortSlug(params.get('to') || params.get('resort'));
+      const d = normalizeDirection(params.get('dir') || params.get('d'));
+      const g = (params.get('at') || params.get('z') || params.get('gh') || '').toLowerCase();
+      const dt = params.get('date') || '';
+      if (r) result.resort = r;
+      if (d) result.dir = d;
+      if (isValidGeohash(g)) result.geohash = g.slice(0, 6);
+      if (isValidIsoDate(dt)) result.date = dt;
+    }
+
     if (result.resort || result.dir || result.geohash || result.date) return result;
   }
 

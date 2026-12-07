@@ -1,0 +1,407 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { classifyNetworkClass } from '../edge/asn_classes.mjs';
+import {
+  AGENT_ROLES,
+  MAX_PROPS_BYTES,
+  classifyAgentIdentity,
+  computeActorHash,
+  extractIpPrefix,
+  packProps,
+  sanitizeNonHumanUa,
+} from '../edge/agent_classifier.mjs';
+import { EDGE_EVENT_COLUMNS } from '../edge/telemetry.mjs';
+import { createEdgeHandler } from '../edge/worker.mjs';
+import { parseRouteUrl } from '../js/geohash.js';
+import { extractSafeUtm } from '../js/analytics.js';
+
+function makeFakeD1() {
+  const inserted = [];
+  return {
+    inserted,
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return { sql, args };
+        },
+      };
+    },
+    async batch(stmts) {
+      for (const s of stmts) {
+        const row = {};
+        EDGE_EVENT_COLUMNS.forEach((col, i) => {
+          row[col] = s.args[i];
+        });
+        inserted.push(row);
+      }
+      return stmts.map(() => ({ success: true }));
+    },
+  };
+}
+
+function makeFakeCtx() {
+  const pending = [];
+  return {
+    waitUntil(p) {
+      pending.push(Promise.resolve(p));
+    },
+    async flush() {
+      await Promise.all(pending);
+    },
+  };
+}
+
+function attachCf(req, cf) {
+  Object.defineProperty(req, 'cf', { value: cf, configurable: true });
+  return req;
+}
+
+test('parseRouteUrl preserves positional short links with ChatGPT and MCP UTM query strings', () => {
+  const gpt = parseRouteUrl('?breck/wb/9xj62t&utm_source=chatgpt.com');
+  assert.deepEqual(gpt, { resort: 'breck', dir: 'wb', geohash: '9xj62t', date: null });
+  assert.deepEqual(extractSafeUtm('?breck/wb/9xj62t&utm_source=chatgpt.com'), { utm_source: 'chatgpt.com' });
+
+  const dated = parseRouteUrl('?vail/eb/9xj5sk/2026-12-12&utm_source=chatgpt.com&utm_medium=referral');
+  assert.deepEqual(dated, { resort: 'vail', dir: 'eb', geohash: '9xj5sk', date: '2026-12-12' });
+
+  const mcpNamed = parseRouteUrl('?to=breck&dir=wb&at=9xj5sk&date=2026-12-13&utm_source=mcp');
+  assert.deepEqual(mcpNamed, { resort: 'breck', dir: 'wb', geohash: '9xj5sk', date: '2026-12-13' });
+  assert.deepEqual(extractSafeUtm('?to=breck&dir=wb&at=9xj5sk&utm_source=mcp'), { utm_source: 'mcp' });
+
+  const mixed = parseRouteUrl('?breck/wb/9xj62t&to=abasin&utm_source=perplexity');
+  assert.deepEqual(mixed, { resort: 'abasin', dir: 'wb', geohash: '9xj62t', date: null });
+});
+
+test('classifyNetworkClass separates cloud hosting ASNs from residential ISPs', () => {
+  assert.equal(classifyNetworkClass(16509, 'Amazon.com, Inc.'), 'cloud_hosting');
+  assert.equal(classifyNetworkClass(15169, 'Google LLC'), 'cloud_hosting');
+  assert.equal(classifyNetworkClass(24940, 'Hetzner Online GmbH'), 'cloud_hosting');
+  assert.equal(classifyNetworkClass(999999, 'Acme Cloud Services VPS'), 'cloud_hosting');
+  assert.equal(classifyNetworkClass(7922, 'Comcast Cable Communications, LLC'), 'residential_or_isp');
+  assert.equal(classifyNetworkClass(209, 'CenturyLink Communications, LLC'), 'residential_or_isp');
+  assert.equal(classifyNetworkClass(null, ''), 'unknown');
+});
+
+test('computeActorHash enforces key isolation, never hashes unkeyed, and handles compressed IPv6 /48 cleanly', async () => {
+  assert.equal(extractIpPrefix('198.51.100.77'), '198.51.100.0/24');
+  assert.equal(extractIpPrefix('::ffff:198.51.100.77'), '198.51.100.0/24');
+  assert.equal(extractIpPrefix('2001:db8:abcd:1234::5'), '2001:db8:abcd::/48');
+  assert.equal(extractIpPrefix('2001:db8::1'), '2001:db8:0::/48');
+  assert.equal(extractIpPrefix('2001:db8::9999'), '2001:db8:0::/48');
+
+  const reqA = attachCf(
+    new Request('https://drive.ski/mcp', { headers: { 'CF-Connecting-IP': '198.51.100.11' } }),
+    { asn: 24940, asOrganization: 'Hetzner Online GmbH' },
+  );
+  const reqSameSubnet = attachCf(
+    new Request('https://drive.ski/mcp', { headers: { 'CF-Connecting-IP': '198.51.100.99' } }),
+    { asn: 24940, asOrganization: 'Hetzner Online GmbH' },
+  );
+
+  // Unkeyed -> strictly null (never fail-open unkeyed hash)
+  const unkeyed = await computeActorHash(reqA, {}, 'glama-inspector');
+  assert.deepEqual(unkeyed, { actor_hash: null, actor_hash_key_source: 'none' });
+
+  // Dedicated salt
+  const salted1 = await computeActorHash(reqA, { ANALYTICS_SALT: 'salt-secret-xyz' }, 'glama-inspector');
+  const salted2 = await computeActorHash(reqSameSubnet, { ANALYTICS_SALT: 'salt-secret-xyz' }, 'glama-inspector');
+  assert.equal(salted1.actor_hash_key_source, 'salt');
+  assert.match(salted1.actor_hash, /^ag_[0-9a-f]{16}$/);
+  assert.equal(salted1.actor_hash, salted2.actor_hash);
+
+  // HKDF from INTERNAL_SECRET produces distinct domain-separated digest
+  const hkdf = await computeActorHash(reqA, { INTERNAL_SECRET: 'salt-secret-xyz' }, 'glama-inspector');
+  assert.equal(hkdf.actor_hash_key_source, 'hkdf');
+  assert.match(hkdf.actor_hash, /^ag_[0-9a-f]{16}$/);
+  assert.notEqual(hkdf.actor_hash, salted1.actor_hash);
+});
+
+test('classifyAgentIdentity splits training, search index, live user fetch, MCP connectors, security probes, and unfurlers', () => {
+  assert.deepEqual(classifyAgentIdentity('Claude-User/1.0'), {
+    agent_family: 'claude',
+    agent_subfamily: 'claude_user',
+    agent_role: 'ai_user_fetch',
+  });
+  assert.deepEqual(classifyAgentIdentity('Claude-SearchBot/1.0'), {
+    agent_family: 'claude',
+    agent_subfamily: 'claude_searchbot',
+    agent_role: 'ai_search_index',
+  });
+  assert.deepEqual(classifyAgentIdentity('ClaudeBot/1.0; +claudebot@anthropic.com'), {
+    agent_family: 'claude',
+    agent_subfamily: 'claudebot',
+    agent_role: 'ai_training',
+  });
+  assert.deepEqual(classifyAgentIdentity('ChatGPT-User/1.0'), {
+    agent_family: 'chatgpt',
+    agent_subfamily: 'chatgpt_user',
+    agent_role: 'ai_user_fetch',
+  });
+  assert.deepEqual(classifyAgentIdentity('OAI-SearchBot/1.0'), {
+    agent_family: 'chatgpt',
+    agent_subfamily: 'oai_searchbot',
+    agent_role: 'ai_search_index',
+  });
+  assert.deepEqual(classifyAgentIdentity('GPTBot/1.4'), {
+    agent_family: 'chatgpt',
+    agent_subfamily: 'gptbot',
+    agent_role: 'ai_training',
+  });
+  assert.deepEqual(classifyAgentIdentity('Perplexity-User/1.0'), {
+    agent_family: 'perplexity',
+    agent_subfamily: 'perplexity_user',
+    agent_role: 'ai_user_fetch',
+  });
+  assert.deepEqual(classifyAgentIdentity('Go-http-client/2.0', '', '__verifymcp_auth_probe_abc__'), {
+    agent_family: 'verifymcp',
+    agent_subfamily: 'verifymcp_probe',
+    agent_role: 'security_probe',
+  });
+  assert.deepEqual(classifyAgentIdentity('', '', '', '/.well-known/glama.json'), {
+    agent_family: 'glama',
+    agent_subfamily: 'glama_scanner',
+    agent_role: 'registry_mirror',
+  });
+  assert.deepEqual(classifyAgentIdentity('Slackbot-LinkExpanding 1.0'), {
+    agent_family: 'social_unfurler',
+    agent_subfamily: 'slackbot',
+    agent_role: 'social_unfurler',
+  });
+  assert.ok(AGENT_ROLES.includes('ai_user_fetch'));
+  assert.equal(sanitizeNonHumanUa('Bot/1.0 contact@example.com Bearer supersecrettoken1234'), 'Bot/1.0 [email] Bearer=[redacted]');
+});
+
+test('packProps caps oversized agent payloads cleanly at MAX_PROPS_BYTES with props_truncated=1', () => {
+  const huge = {
+    page_path: '/mcp',
+    agent_role: 'mcp_connector',
+    ua_product: 'u'.repeat(600),
+    signature_agent: 's'.repeat(600),
+    as_org: 'o'.repeat(600),
+    referer_host: 'r'.repeat(600),
+    extra_blob: 'x'.repeat(1600),
+  };
+  const packed = packProps(huge);
+  assert.equal(packed.truncated, true);
+  assert.ok(new TextEncoder().encode(packed.json).byteLength <= MAX_PROPS_BYTES);
+  const parsed = JSON.parse(packed.json);
+  assert.equal(parsed.props_truncated, 1);
+  assert.equal(parsed.agent_role, 'mcp_connector');
+});
+
+test('human /_p beacons record ONLY coarse network_class without storing raw IP, ASN, or UA', async () => {
+  const db = makeFakeD1();
+  const worker = createEdgeHandler({ nowFn: () => Date.parse('2026-12-06T21:05:00Z') });
+  const env = { ANALYTICS_DB: db, ANALYTICS_SALT: 'salt-1' };
+
+  const gcpBotReq = attachCf(
+    new Request('https://drive.ski/_p', {
+      method: 'POST',
+      headers: {
+        Origin: 'https://drive.ski',
+        'Content-Type': 'text/plain',
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) Firefox/132.0',
+        'CF-Connecting-IP': '34.120.1.55',
+      },
+      body: JSON.stringify({
+        batch: [{ event: 'session_start', distinct_id: 'vis_bot_1', properties: { entry_source: 'direct' } }],
+      }),
+    }),
+    { city: 'Council Bluffs', regionCode: 'IA', country: 'US', asn: 15169, asOrganization: 'Google LLC', colo: 'OMA' },
+  );
+
+  const resp = await worker.fetch(gcpBotReq, env);
+  assert.equal(resp.status, 204);
+  assert.equal(db.inserted.length, 1);
+  const props = JSON.parse(db.inserted[0].props_json);
+  assert.equal(props.network_class, 'cloud_hosting');
+  assert.equal('asn' in props, false);
+  assert.equal('as_org' in props, false);
+  assert.equal('ua_product' in props, false);
+  assert.equal('actor_hash' in props, false);
+  assert.equal(db.inserted[0].props_json.includes('34.120'), false);
+
+  // Human browser clicking an API JSON link from about.html must ALSO keep zero human ASN/UA/actor_hash
+  const originFetch = async () => new Response('{}', { status: 200 });
+  const ctx = makeFakeCtx();
+  const w2 = createEdgeHandler({ fetchImpl: originFetch, nowFn: () => Date.parse('2026-12-06T21:06:00Z') });
+  const docsApiReq = attachCf(
+    new Request('https://drive.ski/api/v1/index.json', {
+      headers: {
+        Referer: 'https://drive.ski/about.html',
+        'Sec-Fetch-Site': 'same-origin',
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0 Safari/537.36',
+        'CF-Connecting-IP': '73.153.44.12',
+      },
+    }),
+    { city: 'Boulder', regionCode: 'CO', country: 'US', asn: 7922, asOrganization: 'Comcast Cable', colo: 'DEN' },
+  );
+  await w2.fetch(docsApiReq, env, ctx);
+  await ctx.flush();
+  assert.equal(db.inserted.length, 2);
+  const apiRow = db.inserted[1];
+  assert.equal(apiRow.visitor_id, 'agent:browser_direct');
+  const apiProps = JSON.parse(apiRow.props_json);
+  assert.equal(apiProps.agent_role, 'browser_direct');
+  assert.equal(apiProps.network_class, 'residential_or_isp');
+  assert.equal('asn' in apiProps, false);
+  assert.equal('as_org' in apiProps, false);
+  assert.equal('ua_product' in apiProps, false);
+  assert.equal('actor_hash' in apiProps, false);
+});
+
+test('HTML routes skip human browsers, log AI user fetches, social unfurlers, markdown agents, and robots.txt', async () => {
+  const originFetch = async () => new Response('<html>ok</html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+  const db = makeFakeD1();
+  const ctx = makeFakeCtx();
+  const worker = createEdgeHandler({ fetchImpl: originFetch, nowFn: () => Date.parse('2026-12-06T21:10:00Z') });
+  const env = { ANALYTICS_DB: db, ANALYTICS_SALT: 'salt-2' };
+
+  // 1. Human browser GET / -> NOT logged at edge (zero D1 writes)
+  const humanHtml = attachCf(
+    new Request('https://drive.ski/?breck/wb/9xj5sk', {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0 Safari/537.36' },
+    }),
+    { city: 'Boulder', regionCode: 'CO', country: 'US', asn: 7922, asOrganization: 'Comcast' },
+  );
+  const hRes = await worker.fetch(humanHtml, env, ctx);
+  assert.equal(hRes.status, 200);
+
+  // 2. Live ChatGPT-User fetching / with RFC 9421 Signature-Agent -> logged as agent_page_fetch
+  const gptHtml = attachCf(
+    new Request('https://drive.ski/', {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 AppleWebKit/537.36 (compatible; ChatGPT-User/1.0; +https://openai.com/bot)',
+        'Signature-Agent': '"https://chatgpt.com"',
+        Signature: 'sig1=:abc:',
+        'Signature-Input': 'sig1=("@authority")',
+        'CF-Connecting-IP': '23.98.142.10',
+      },
+    }),
+    { city: 'Des Moines', regionCode: 'IA', country: 'US', asn: 8075, asOrganization: 'Microsoft Corporation', colo: 'MSP' },
+  );
+  await worker.fetch(gptHtml, env, ctx);
+
+  // 3. Dark-social Slackbot unfurling / -> logged as social_unfurl
+  const slackUnfurl = attachCf(
+    new Request('https://drive.ski/?breck/wb/9xj5sk', {
+      headers: { 'User-Agent': 'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)', 'CF-Connecting-IP': '54.236.1.10' },
+    }),
+    { city: 'Ashburn', regionCode: 'VA', country: 'US', asn: 16509, asOrganization: 'Amazon.com, Inc.' },
+  );
+  await worker.fetch(slackUnfurl, env, ctx);
+
+  // 4. Markdown agent hitting /agents.html with Accept: text/markdown -> logged as agent_page_fetch
+  const mdAgent = attachCf(
+    new Request('https://drive.ski/agents.html', {
+      headers: { 'User-Agent': 'Mozilla/5.0 CustomAgent', Accept: 'text/markdown', 'CF-Connecting-IP': '104.21.1.5' },
+    }),
+    { city: 'San Jose', regionCode: 'CA', country: 'US', asn: 13335, asOrganization: 'Cloudflare, Inc.' },
+  );
+  await worker.fetch(mdAgent, env, ctx);
+
+  // 5. robots.txt hit by OAI-SearchBot -> logged as agent_api_fetch
+  const robotsReq = attachCf(
+    new Request('https://drive.ski/robots.txt', {
+      headers: { 'User-Agent': 'OAI-SearchBot/1.0', 'CF-Connecting-IP': '23.98.142.20' },
+    }),
+    { city: 'Des Moines', regionCode: 'IA', country: 'US', asn: 8075, asOrganization: 'Microsoft Corporation' },
+  );
+  await worker.fetch(robotsReq, env, ctx);
+
+  await ctx.flush();
+  assert.equal(db.inserted.length, 4);
+  const gptRow = db.inserted.find((r) => r.agent_family === 'chatgpt' && r.endpoint === '/');
+  assert.ok(gptRow);
+  assert.equal(gptRow.event_name, 'agent_page_fetch');
+  const p0 = JSON.parse(gptRow.props_json);
+  assert.equal(p0.agent_subfamily, 'chatgpt_user');
+  assert.equal(p0.agent_role, 'ai_user_fetch');
+  assert.equal(p0.has_web_bot_auth, true);
+  assert.equal(p0.signature_agent, 'chatgpt.com');
+  assert.equal(p0.asn, 8075);
+  assert.match(p0.actor_hash, /^ag_[0-9a-f]{16}$/);
+
+  const slackRow = db.inserted.find((r) => r.event_name === 'social_unfurl');
+  assert.ok(slackRow);
+  assert.equal(JSON.parse(slackRow.props_json).agent_subfamily, 'slackbot');
+
+  const mdRow = db.inserted.find((r) => r.endpoint === '/agents.html');
+  assert.ok(mdRow);
+  assert.equal(mdRow.event_name, 'agent_page_fetch');
+  assert.equal(JSON.parse(mdRow.props_json).accept_kind, 'markdown');
+
+  const robotsRow = db.inserted.find((r) => r.endpoint === '/robots.txt');
+  assert.ok(robotsRow);
+  assert.equal(robotsRow.event_name, 'agent_api_fetch');
+  assert.equal(JSON.parse(robotsRow.props_json).agent_role, 'ai_search_index');
+});
+
+test('MCP batch preserves clientInfo, logs notifications/resources, and matches replies strictly by JSON-RPC id', async () => {
+  const db = makeFakeD1();
+  const ctx = makeFakeCtx();
+  const fixtures = {
+    '/api/v1/index.json': { local_time: '2026-12-06 14:00 MST', resorts: [{ slug: 'breck' }], hubs: [], corridor_status_summary: {} },
+  };
+  const worker = createEdgeHandler({
+    fetchImpl: async (input) => {
+      const u = new URL(input instanceof Request ? input.url : input);
+      return new Response(JSON.stringify(fixtures[u.pathname] || {}), { status: 200 });
+    },
+    nowFn: () => Date.parse('2026-12-06T21:15:00Z'),
+  });
+
+  const batchReq = attachCf(
+    new Request('https://drive.ski/mcp', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'mcp-inspector/0.14',
+        Referer: 'https://glama.ai/mcp/servers/drive-ski',
+        'CF-Connecting-IP': '138.201.10.5',
+      },
+      body: JSON.stringify([
+        {
+          jsonrpc: '2.0',
+          id: 10,
+          method: 'initialize',
+          params: { protocolVersion: '2025-11-25', clientInfo: { name: 'glama-inspector', version: '2.4.1' } },
+        },
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', id: 11, method: 'resources/list' },
+        { jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'list_resorts', arguments: {} } },
+      ]),
+    }),
+    { city: 'Falkenstein', regionCode: 'SN', country: 'DE', asn: 24940, asOrganization: 'Hetzner Online GmbH', colo: 'FRA' },
+  );
+
+  const res = await worker.fetch(batchReq, { ANALYTICS_DB: db, INTERNAL_SECRET: 'sec-hkdf' }, ctx);
+  await ctx.flush();
+  assert.equal(res.status, 200);
+  assert.equal(db.inserted.length, 4);
+
+  const initProps = JSON.parse(db.inserted[0].props_json);
+  assert.equal(db.inserted[0].agent_family, 'glama');
+  assert.equal(initProps.mcp_client_name, 'glama-inspector');
+  assert.equal(initProps.mcp_client_version, '2.4.1');
+  assert.equal(initProps.mcp_protocol_version, '2025-11-25');
+  assert.equal(initProps.referer_host, 'glama.ai');
+  assert.equal(initProps.asn, 24940);
+  assert.equal(initProps.actor_hash_key_source, 'hkdf');
+  assert.equal(db.inserted[0].visitor_id, initProps.actor_hash);
+  // Every step in the same client's MCP session shares the exact same actor_hash
+  assert.equal(JSON.parse(db.inserted[1].props_json).actor_hash, initProps.actor_hash);
+  assert.equal(JSON.parse(db.inserted[2].props_json).actor_hash, initProps.actor_hash);
+  assert.equal(JSON.parse(db.inserted[3].props_json).actor_hash, initProps.actor_hash);
+
+  // Notification logged cleanly
+  assert.equal(db.inserted[1].tool_name, 'mcp_notifications_initialized');
+  // Unsupported resources/list gets 400 matched by id=11 (NOT shifted by notification!)
+  assert.equal(db.inserted[2].tool_name, 'mcp_resources_list');
+  assert.equal(db.inserted[2].http_status, 400);
+  // list_resorts gets 200 matched by id=12
+  assert.equal(db.inserted[3].event_name, 'agent_mcp_call');
+  assert.equal(db.inserted[3].tool_name, 'list_resorts');
+  assert.equal(db.inserted[3].http_status, 200);
+});

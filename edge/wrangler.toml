@@ -12,11 +12,31 @@ database_name = "drive-ski-analytics"
 database_id = "7a751acf-81c0-48d1-a47d-a07aae8c59ed"
 
 [[routes]]
+pattern = "drive.ski/"
+zone_name = "drive.ski"
+
+[[routes]]
+pattern = "drive.ski/index.html"
+zone_name = "drive.ski"
+
+[[routes]]
+pattern = "drive.ski/agents.html"
+zone_name = "drive.ski"
+
+[[routes]]
+pattern = "drive.ski/about.html"
+zone_name = "drive.ski"
+
+[[routes]]
 pattern = "drive.ski/_p"
 zone_name = "drive.ski"
 
 [[routes]]
 pattern = "drive.ski/mcp"
+zone_name = "drive.ski"
+
+[[routes]]
+pattern = "drive.ski/mcp/manifest.json"
 zone_name = "drive.ski"
 
 [[routes]]
@@ -33,6 +53,18 @@ zone_name = "drive.ski"
 
 [[routes]]
 pattern = "drive.ski/openapi.json"
+zone_name = "drive.ski"
+
+[[routes]]
+pattern = "drive.ski/robots.txt"
+zone_name = "drive.ski"
+
+[[routes]]
+pattern = "drive.ski/sitemap.xml"
+zone_name = "drive.ski"
+
+[[routes]]
+pattern = "drive.ski/server.json"
 zone_name = "drive.ski"
 
 [[routes]]

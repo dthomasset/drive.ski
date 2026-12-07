@@ -1,17 +1,32 @@
 /**
- * drive.ski - First-Party Edge Analytics Sanitizer, Agent Classifier & D1 Writer
+ * drive.ski - First-Party Edge Analytics Sanitizer, Event Builders & D1 Writer
  *
  * Pure zero-dependency telemetry core shared by edge/worker.mjs and hermetic
  * Node unit tests. Enforces zero-raw-IP, zero-cookie, zero-6-char-geohash,
- * strict event allowlists, and fail-open D1 persistence.
+ * strict event allowlists, bounded props_json packing, and fail-open D1 writes.
  */
 
 import { decodeGeohash, isValidGeohash, normalizeDirection, normalizeResortSlug } from '../js/geohash.js';
 import { CANONICAL_HUBS } from '../js/view_model.js';
+import {
+  AGENT_PROP_DROP_ORDER,
+  MAX_PROPS_BYTES,
+  classifyAcceptKind,
+  classifyAgentFamily,
+  classifyAgentIdentity,
+  clipStr,
+  computeActorHash,
+  extractEdgeNetworkMeta,
+  extractSafeRefererHost,
+  extractWebBotAuth,
+  packProps,
+  sanitizeNonHumanUa,
+} from './agent_classifier.mjs';
+
+export { MAX_PROPS_BYTES, classifyAgentFamily };
 
 export const MAX_BEACON_BYTES = 32 * 1024;
 export const MAX_BEACON_BATCH = 30;
-export const MAX_PROPS_BYTES = 2048;
 
 export const ALLOWED_BEACON_ORIGINS = new Set([
   'https://drive.ski',
@@ -49,28 +64,11 @@ const FORBIDDEN_PROP_KEYS = new Set([
   'raw_ua',
 ]);
 
-const AGENT_UA_PATTERNS = [
-  ['claude', /claude|anthropic/i],
-  ['chatgpt', /chatgpt-user|oai-searchbot|gptbot|openai/i],
-  ['perplexity', /perplexity/i],
-  ['gemini', /google-extended|gemini|googleother/i],
-  ['cursor', /\bcursor\b/i],
-  ['copilot', /copilot|githubcopilot/i],
-  ['apple_ai', /applebot-extended/i],
-  ['meta_ai', /meta-external/i],
-  ['mcp_client', /driveskimcp|\bmcp\b|modelcontextprotocol/i],
-  ['curl', /\bcurl\//i],
-  ['python', /python-requests|python-urllib|httpx|aiohttp|urllib/i],
-  ['node_js', /\bnode\b|undici|axios|node-fetch/i],
-  ['go_http', /go-http-client/i],
-  ['search_bot', /googlebot|bingbot|duckduckbot|yandexbot|baiduspider|ahrefsbot|semrushbot|applebot/i],
-  ['social_unfurler', /slackbot|discordbot|twitterbot|whatsapp|facebookexternalhit|telegrambot|linkedinbot|imessagelinkpreview/i],
-  ['bot_other', /bot|crawl|spider|slurp|scraper|headless|lighthouse|playwright|puppeteer|wget\//i],
-];
-
 const RESORT_PATH_RE = /^\/api\/v1\/resorts\/([a-z0-9_-]+)\.json$/i;
 const GEOHASH_RE = /^[0-9b-hjkmnp-z]+$/i;
 const CORRIDOR_TZ = 'America/Denver';
+const HTML_AGENT_PATHS = new Set(['/', '/index.html', '/agents.html', '/about.html']);
+const TEXT_ENCODER = new TextEncoder();
 
 export const EDGE_EVENT_COLUMNS = [
   'event_uuid',
@@ -117,18 +115,11 @@ CREATE INDEX IF NOT EXISTS idx_edge_events_ts ON edge_events (occurred_at_utc);
 CREATE INDEX IF NOT EXISTS idx_edge_events_name ON edge_events (event_name, occurred_at_utc);
 `;
 
-function clipStr(val, maxLen = 64) {
-  if (val === null || val === undefined) return null;
-  const s = String(val).trim();
-  if (!s) return null;
-  return s.length <= maxLen ? s : s.slice(0, maxLen);
-}
-
 function makeUuid(prefix = 'ed') {
   if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
     return `${prefix}_${globalThis.crypto.randomUUID().replace(/-/g, '')}`;
   }
-  const r = Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
+  const r = Math.random().toString(36).substring(2, 12) + Math.random().toString(36).substring(2, 12);
   return `${prefix}_${Date.now().toString(36)}_${r}`;
 }
 
@@ -148,22 +139,45 @@ export function getMountainClock(nowMs = Date.now()) {
     day: '2-digit',
     weekday: 'short',
     hour: '2-digit',
+    minute: '2-digit',
     hourCycle: 'h23',
   });
   const parts = {};
   for (const p of fmt.formatToParts(new Date(nowMs))) parts[p.type] = p.value;
   const dowMap = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+  const year = Number(parts.year);
+  const month = Number(parts.month);
+  const day = Number(parts.day);
+  const hour = Number(parts.hour) % 24;
+  const minute = Number(parts.minute) % 60;
   return {
     used_date_mt: `${parts.year}-${parts.month}-${parts.day}`,
     used_dow_mt: dowMap[parts.weekday] ?? 0,
-    used_hour_mt: Number(parts.hour) % 24,
+    used_hour_mt: hour,
+    localEpochMs: Date.UTC(year, month - 1, day, hour, minute, 0),
   };
+}
+
+export function computeLeadMetricsEdge(targetDateIso, targetHour, nowMs = Date.now()) {
+  const m = String(targetDateIso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return { lead_s: null, lead_bucket: null };
+  const clock = getMountainClock(nowMs);
+  const hr = Number.isFinite(targetHour) ? Math.max(0, Math.min(23, Math.round(targetHour))) : 7;
+  const targetLocalMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), hr, 0, 0);
+  const leadS = Math.round((targetLocalMs - clock.localEpochMs) / 1000);
+  let bucket = 'outlook_48h_plus';
+  if (leadS < 0) bucket = 'past';
+  else if (leadS < 7200) bucket = 'live_0_2h';
+  else if (leadS < 21600) bucket = 'morning_2_6h';
+  else if (leadS < 64800) bucket = 'night_before_6_18h';
+  else if (leadS < 172800) bucket = 'storm_18_48h';
+  return { lead_s: leadS, lead_bucket: bucket };
 }
 
 export function toCoarseZone(raw) {
   const clean = String(raw || '').trim().toLowerCase();
   if (clean.length < 4 || !GEOHASH_RE.test(clean)) return null;
-  return clean.slice(0, 4);
+  return clean.substring(0, 4);
 }
 
 export function sanitizePath(rawPath) {
@@ -213,16 +227,6 @@ export function parseCoarseClientUa(ua = '') {
   else if (/safari/i.test(s)) browserName = 'Safari';
 
   return { device_type: deviceType, os_name: osName, browser_name: browserName };
-}
-
-export function classifyAgentFamily(userAgent = '', mcpClientName = '') {
-  const combined = `${mcpClientName || ''} ${userAgent || ''}`.trim();
-  if (!combined) return 'unknown';
-  for (const [family, re] of AGENT_UA_PATTERNS) {
-    if (re.test(combined)) return family;
-  }
-  if (/mozilla\/5\.0/i.test(combined)) return 'browser_direct';
-  return 'unknown';
 }
 
 export function validateBeaconOrigin(request) {
@@ -280,7 +284,7 @@ function sanitizeEventProps(rawProps) {
 }
 
 export function sanitizeHumanBatch(rawText, request, nowMs = Date.now()) {
-  const byteLen = new TextEncoder().encode(rawText || '').byteLength;
+  const byteLen = TEXT_ENCODER.encode(rawText || '').byteLength;
   if (byteLen === 0) return { ok: false, status: 400, error: 'Empty payload', rows: [] };
   if (byteLen > MAX_BEACON_BYTES) return { ok: false, status: 413, error: 'Payload too large', rows: [] };
 
@@ -297,6 +301,7 @@ export function sanitizeHumanBatch(rawText, request, nowMs = Date.now()) {
   }
 
   const geo = extractEdgeGeo(request);
+  const net = extractEdgeNetworkMeta(request);
   const uaMeta = parseCoarseClientUa(request.headers.get('User-Agent') || '');
   const rows = [];
 
@@ -319,10 +324,14 @@ export function sanitizeHumanBatch(rawText, request, nowMs = Date.now()) {
     delete safeProps.$session_id;
     delete safeProps.$lib;
 
-    const propsJson = JSON.stringify(safeProps);
-    if (new TextEncoder().encode(propsJson).byteLength > MAX_PROPS_BYTES) {
+    if (TEXT_ENCODER.encode(JSON.stringify(safeProps)).byteLength > MAX_PROPS_BYTES) {
       return { ok: false, status: 400, error: 'Event properties exceed size cap', rows: [] };
     }
+    // Privacy invariant: human beacons receive ONLY coarse network_class; zero raw IP/ASN/UA.
+    if (net.network_class !== 'unknown') {
+      safeProps.network_class = net.network_class;
+    }
+    const packed = packProps(safeProps, ['network_class'], MAX_PROPS_BYTES);
 
     rows.push({
       event_uuid: eventUuid,
@@ -337,7 +346,7 @@ export function sanitizeHumanBatch(rawText, request, nowMs = Date.now()) {
       tool_name: null,
       http_status: 204,
       is_first_party_pwa: safeProps.is_pwa ? 1 : 0,
-      props_json: propsJson,
+      props_json: packed.json,
     });
   }
 
@@ -379,7 +388,7 @@ export function classifyMcpError(reply) {
 
 export function shouldLogPassthrough(pathname, request, internalSecret = '') {
   if (isAuthenticatedInternalRequest(request, internalSecret)) {
-    return { log: false, isFirstPartyPwa: 0 };
+    return { log: false, isFirstPartyPwa: 0, eventName: null };
   }
 
   const cleanPath = sanitizePath(pathname);
@@ -399,44 +408,125 @@ export function shouldLogPassthrough(pathname, request, internalSecret = '') {
   if (cleanPath.startsWith('/api/')) {
     const fromDocs = refPath === '/agents.html' || refPath === '/about.html';
     if (isFirstPartyPwa && !fromDocs) {
-      return { log: false, isFirstPartyPwa: 1 };
+      return { log: false, isFirstPartyPwa: 1, eventName: null };
     }
-    return { log: true, isFirstPartyPwa };
+    return { log: true, isFirstPartyPwa, eventName: 'agent_api_fetch' };
   }
 
-  return { log: true, isFirstPartyPwa };
+  if (HTML_AGENT_PATHS.has(cleanPath)) {
+    const ua = request.headers.get('User-Agent') || '';
+    const acceptKind = classifyAcceptKind(request);
+    const webBotAuth = extractWebBotAuth(request);
+    const ident = classifyAgentIdentity(ua, '', '', cleanPath, webBotAuth.signature_agent || '');
+
+    if (ident.agent_role === 'social_unfurler') {
+      return { log: true, isFirstPartyPwa: 0, eventName: 'social_unfurl' };
+    }
+    const isMachineHtml =
+      acceptKind === 'markdown' ||
+      webBotAuth.has_web_bot_auth ||
+      (ident.agent_role !== 'browser_direct' && (ident.agent_role !== 'unknown' || !ua.trim()));
+    if (isMachineHtml) {
+      return { log: true, isFirstPartyPwa: 0, eventName: 'agent_page_fetch' };
+    }
+    return { log: false, isFirstPartyPwa, eventName: null };
+  }
+
+  return { log: true, isFirstPartyPwa, eventName: 'agent_api_fetch' };
 }
 
-export function buildPassthroughEvent(pathname, request, httpStatus, isFirstPartyPwa, nowMs = Date.now()) {
-  const cleanPath = sanitizePath(pathname);
-  const family = classifyAgentFamily(request.headers.get('User-Agent') || '');
-  const geo = extractEdgeGeo(request);
-  const clock = getMountainClock(nowMs);
-  const resort = extractResortFromPath(cleanPath);
+function isHumanBrowserRole(ident, rawUa = '', acceptKind = 'other', hasWebBotAuth = false) {
+  if (acceptKind === 'markdown' || hasWebBotAuth) return false;
+  if (ident.agent_role === 'browser_direct') return true;
+  return ident.agent_role === 'unknown' && /mozilla\/5\.0/i.test(String(rawUa || ''));
+}
+
+function buildAgentBaseProps({ cleanPath, clock, ident, net, acceptKind, httpMethod, hashInfo, uaProduct, refHost, webBotAuth, durationMs, redactHumanBrowser = false }) {
   const props = {
     page_path: cleanPath,
     used_date_mt: clock.used_date_mt,
     used_dow_mt: clock.used_dow_mt,
     used_hour_mt: clock.used_hour_mt,
+    agent_subfamily: ident.agent_subfamily,
+    agent_role: ident.agent_role,
+    network_class: net.network_class,
+    accept_kind: acceptKind,
+    http_method: clipStr(httpMethod, 8) || 'GET',
+    actor_hash_key_source: redactHumanBrowser ? 'none' : hashInfo.actor_hash_key_source,
   };
+  if (!redactHumanBrowser) {
+    if (hashInfo.actor_hash) props.actor_hash = hashInfo.actor_hash;
+    if (net.asn !== null) props.asn = net.asn;
+    if (net.as_org) props.as_org = net.as_org;
+    if (net.cf_colo) props.cf_colo = net.cf_colo;
+    if (uaProduct) props.ua_product = uaProduct;
+  }
+  if (refHost) props.referer_host = refHost;
+  if (webBotAuth.signature_agent) props.signature_agent = webBotAuth.signature_agent;
+  if (webBotAuth.has_web_bot_auth) props.has_web_bot_auth = true;
+  if (Number.isFinite(durationMs)) props.duration_ms = Math.max(0, Math.round(durationMs));
+  return props;
+}
+
+export async function buildPassthroughEvent(
+  pathname,
+  request,
+  httpStatus,
+  isFirstPartyPwa,
+  nowMs = Date.now(),
+  opts = {},
+) {
+  const cleanPath = sanitizePath(pathname);
+  const ua = request.headers.get('User-Agent') || '';
+  const webBotAuth = extractWebBotAuth(request);
+  const ident = classifyAgentIdentity(ua, '', '', cleanPath, webBotAuth.signature_agent || '');
+  const acceptKind = classifyAcceptKind(request);
+  const redactHumanBrowser = isHumanBrowserRole(ident, ua, acceptKind, webBotAuth.has_web_bot_auth);
+  const geo = extractEdgeGeo(request);
+  const net = extractEdgeNetworkMeta(request);
+  const clock = getMountainClock(nowMs);
+  const resort = extractResortFromPath(cleanPath);
+  const refHost = extractSafeRefererHost(request);
+  const uaProduct = redactHumanBrowser ? null : sanitizeNonHumanUa(ua);
+  const hashInfo = redactHumanBrowser
+    ? { actor_hash: null, actor_hash_key_source: 'none' }
+    : await computeActorHash(request, opts.env || {}, uaProduct || ident.agent_family);
+
+  const props = buildAgentBaseProps({
+    cleanPath,
+    clock,
+    ident,
+    net,
+    acceptKind,
+    httpMethod: request.method,
+    hashInfo,
+    uaProduct,
+    refHost,
+    webBotAuth,
+    durationMs: opts.durationMs,
+    redactHumanBrowser,
+  });
   if (resort) props.resort = resort;
 
+  const eventName = opts.eventName || 'agent_api_fetch';
+  const packed = packProps(props, AGENT_PROP_DROP_ORDER, MAX_PROPS_BYTES);
+
   return {
-    event_uuid: makeUuid('ag'),
-    event_name: 'agent_api_fetch',
-    visitor_id: `agent:${family}`,
+    event_uuid: makeUuid(eventName === 'social_unfurl' ? 'su' : 'ag'),
+    event_name: eventName,
+    visitor_id: redactHumanBrowser ? `agent:${ident.agent_family}` : (hashInfo.actor_hash || `agent:${ident.agent_family}`),
     session_id: null,
     occurred_at_utc: new Date(nowMs).toISOString(),
     ...geo,
     device_type: null,
     os_name: null,
     browser_name: null,
-    agent_family: family,
+    agent_family: ident.agent_family,
     endpoint: cleanPath,
     tool_name: null,
     http_status: Number.isFinite(httpStatus) ? Math.round(httpStatus) : null,
     is_first_party_pwa: isFirstPartyPwa ? 1 : 0,
-    props_json: JSON.stringify(props),
+    props_json: packed.json,
   };
 }
 
@@ -453,128 +543,170 @@ function classifySafeMcpOrigin(rawOrigin) {
   if (isValidGeohash(lower) && lower.length >= 4 && lower.length <= 7 && !/^\d{5}$/.test(lower)) {
     const pt = decodeGeohash(lower);
     if (pt && pt.lat >= 36.5 && pt.lat <= 41.5 && pt.lon >= -109.5 && pt.lon <= -102.0) {
-      return { origin_hub_id: null, origin_zone: lower.slice(0, 4) };
+      return { origin_hub_id: null, origin_zone: lower.substring(0, 4) };
     }
   }
   return { origin_hub_id: null, origin_zone: null };
 }
 
-export function buildMcpEvents(request, parsedBody, rpcReplies, httpStatus, nowMs = Date.now()) {
+function sanitizeMcpMethodToolName(method) {
+  if (method === 'initialize') return 'mcp_initialize';
+  if (method === 'tools/list') return 'mcp_list_tools';
+  const slug = String(method || 'unknown').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  return clipStr(`mcp_${slug || 'unknown'}`, 48);
+}
+
+export async function buildMcpEvents(request, parsedBody, rpcReplies, httpStatus, nowMs = Date.now(), opts = {}) {
   const geo = extractEdgeGeo(request);
+  const net = extractEdgeNetworkMeta(request);
   const clock = getMountainClock(nowMs);
   const ua = request.headers.get('User-Agent') || '';
+  const uaProduct = sanitizeNonHumanUa(ua);
+  const webBotAuth = extractWebBotAuth(request);
+  const refHost = extractSafeRefererHost(request);
+  const acceptKind = classifyAcceptKind(request);
   const sessionId = clipStr(request.headers.get('Mcp-Session-Id'), 80);
 
   if (request.method === 'GET') {
-    const family = classifyAgentFamily(ua);
+    const ident = classifyAgentIdentity(ua, '', '', '/mcp', webBotAuth.signature_agent || '');
+    const redactHumanBrowser = isHumanBrowserRole(ident, ua, acceptKind, webBotAuth.has_web_bot_auth);
+    const hashInfo = redactHumanBrowser
+      ? { actor_hash: null, actor_hash_key_source: 'none' }
+      : await computeActorHash(request, opts.env || {}, uaProduct || ident.agent_family);
+    const props = buildAgentBaseProps({
+      cleanPath: '/mcp',
+      clock,
+      ident,
+      net,
+      acceptKind,
+      httpMethod: 'GET',
+      hashInfo,
+      uaProduct: redactHumanBrowser ? null : uaProduct,
+      refHost,
+      webBotAuth,
+      durationMs: opts.durationMs,
+      redactHumanBrowser,
+    });
+    props.mcp_method = 'GET';
+    const packed = packProps(props, AGENT_PROP_DROP_ORDER, MAX_PROPS_BYTES);
     return [{
       event_uuid: makeUuid('mc'),
       event_name: 'agent_mcp_discovery',
-      visitor_id: `agent:${family}`,
+      visitor_id: redactHumanBrowser ? `agent:${ident.agent_family}` : (hashInfo.actor_hash || `agent:${ident.agent_family}`),
       session_id: sessionId,
       occurred_at_utc: new Date(nowMs).toISOString(),
       ...geo,
       device_type: null,
       os_name: null,
       browser_name: null,
-      agent_family: family,
+      agent_family: ident.agent_family,
       endpoint: '/mcp',
       tool_name: 'mcp_manifest_get',
       http_status: httpStatus,
       is_first_party_pwa: 0,
-      props_json: JSON.stringify({
-        page_path: '/mcp',
-        used_date_mt: clock.used_date_mt,
-        used_dow_mt: clock.used_dow_mt,
-        used_hour_mt: clock.used_hour_mt,
-      }),
+      props_json: packed.json,
     }];
   }
 
   const items = Array.isArray(parsedBody) ? parsedBody : parsedBody ? [parsedBody] : [];
   const replyMap = new Map();
   for (const r of (Array.isArray(rpcReplies) ? rpcReplies : rpcReplies ? [rpcReplies] : [])) {
-    if (r && r.id !== undefined) replyMap.set(r.id, r);
+    if (r && r.id !== undefined && r.id !== null) replyMap.set(r.id, r);
   }
 
+  const hashCache = new Map();
   const rows = [];
   for (const item of items) {
     if (!item || typeof item !== 'object' || typeof item.method !== 'string') continue;
     const method = item.method;
     const clientName = clipStr(item.params?.clientInfo?.name, 48) || '';
-    const family = classifyAgentFamily(ua, clientName);
-    const reply = item.id !== undefined ? replyMap.get(item.id) : null;
+    const clientVersion = clipStr(item.params?.clientInfo?.version, 24) || '';
+    const protocolVersion = clipStr(item.params?.protocolVersion, 24) || '';
+    const toolParamName = method === 'tools/call' ? (clipStr(item.params?.name, 48) || 'unknown_tool') : '';
+    const ident = classifyAgentIdentity(ua, clientName, toolParamName, '/mcp', webBotAuth.signature_agent || '');
+    const redactHumanBrowser = isHumanBrowserRole(ident, ua, acceptKind, webBotAuth.has_web_bot_auth);
+    let hashInfo;
+    if (redactHumanBrowser) {
+      hashInfo = { actor_hash: null, actor_hash_key_source: 'none' };
+    } else {
+      const tokenKey = uaProduct || ident.agent_family;
+      if (!hashCache.has(tokenKey)) {
+        hashCache.set(tokenKey, await computeActorHash(request, opts.env || {}, tokenKey));
+      }
+      hashInfo = hashCache.get(tokenKey);
+    }
+    const reply = item.id !== undefined && item.id !== null ? replyMap.get(item.id) : null;
     const errInfo = classifyMcpError(reply);
 
+    const props = buildAgentBaseProps({
+      cleanPath: '/mcp',
+      clock,
+      ident,
+      net,
+      acceptKind,
+      httpMethod: request.method,
+      hashInfo,
+      uaProduct: redactHumanBrowser ? null : uaProduct,
+      refHost,
+      webBotAuth,
+      durationMs: opts.durationMs,
+      redactHumanBrowser,
+    });
+    props.mcp_method = clipStr(method, 48);
+    if (clientName) props.mcp_client_name = clientName;
+    if (clientVersion) props.mcp_client_version = clientVersion;
+    if (protocolVersion) props.mcp_protocol_version = protocolVersion;
+    if (errInfo) {
+      props.error_kind = errInfo.errorKind;
+      props.error_name = errInfo.errorName;
+    }
+
     if (method === 'tools/call') {
-      const toolName = clipStr(item.params?.name, 48) || 'unknown_tool';
       const args = item.params?.arguments || {};
-      const props = {
-        page_path: '/mcp',
-        used_date_mt: clock.used_date_mt,
-        used_dow_mt: clock.used_dow_mt,
-        used_hour_mt: clock.used_hour_mt,
-      };
       const resort = normalizeResortSlug(args.resort);
       if (resort) props.resort = resort;
       const dir = normalizeDirection(args.direction);
       if (dir) props.dir = dir;
-      if (toolName === 'get_ski_departure') {
+      if (toolParamName === 'get_ski_departure') {
         const safeOrigin = classifySafeMcpOrigin(args.origin);
         if (safeOrigin.origin_hub_id) props.origin_hub_id = safeOrigin.origin_hub_id;
         if (safeOrigin.origin_zone) props.origin_zone = safeOrigin.origin_zone;
       }
-      if (errInfo) {
-        props.error_kind = errInfo.errorKind;
-        props.error_name = errInfo.errorName;
+      const sc = !errInfo && reply?.result?.structuredContent && typeof reply.result.structuredContent === 'object'
+        ? reply.result.structuredContent
+        : null;
+      const targetDate = clipStr(args.date || sc?.date, 16);
+      if (targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+        props.target_date = targetDate;
+        const lead = computeLeadMetricsEdge(targetDate, sc?.best_hour, nowMs);
+        if (lead.lead_s !== null) props.lead_s = lead.lead_s;
+        if (lead.lead_bucket) props.lead_bucket = lead.lead_bucket;
       }
-
-      rows.push({
-        event_uuid: makeUuid('mc'),
-        event_name: 'agent_mcp_call',
-        visitor_id: `agent:${family}`,
-        session_id: sessionId,
-        occurred_at_utc: new Date(nowMs).toISOString(),
-        ...geo,
-        device_type: null,
-        os_name: null,
-        browser_name: null,
-        agent_family: family,
-        endpoint: '/mcp',
-        tool_name: toolName,
-        http_status: errInfo ? errInfo.httpStatus : httpStatus,
-        is_first_party_pwa: 0,
-        props_json: JSON.stringify(props),
-      });
-    } else if (method === 'initialize' || method === 'tools/list') {
-      const discProps = {
-        page_path: '/mcp',
-        used_date_mt: clock.used_date_mt,
-        used_dow_mt: clock.used_dow_mt,
-        used_hour_mt: clock.used_hour_mt,
-      };
-      if (errInfo) {
-        discProps.error_kind = errInfo.errorKind;
-        discProps.error_name = errInfo.errorName;
+      if (sc) {
+        if (typeof sc.verdict === 'string') props.verdict = clipStr(sc.verdict, 32);
+        if (Number.isFinite(sc.confidence_pct)) props.confidence_pct = Math.round(sc.confidence_pct);
+        if (sc.live_corridor?.status === 'CLOSED') props.detour_active = true;
       }
-      rows.push({
-        event_uuid: makeUuid('mc'),
-        event_name: 'agent_mcp_discovery',
-        visitor_id: `agent:${family}`,
-        session_id: sessionId,
-        occurred_at_utc: new Date(nowMs).toISOString(),
-        ...geo,
-        device_type: null,
-        os_name: null,
-        browser_name: null,
-        agent_family: family,
-        endpoint: '/mcp',
-        tool_name: method === 'initialize' ? 'mcp_initialize' : 'mcp_list_tools',
-        http_status: errInfo ? errInfo.httpStatus : httpStatus,
-        is_first_party_pwa: 0,
-        props_json: JSON.stringify(discProps),
-      });
     }
+
+    const packed = packProps(props, AGENT_PROP_DROP_ORDER, MAX_PROPS_BYTES);
+    rows.push({
+      event_uuid: makeUuid('mc'),
+      event_name: method === 'tools/call' ? 'agent_mcp_call' : 'agent_mcp_discovery',
+      visitor_id: hashInfo.actor_hash || `agent:${ident.agent_family}`,
+      session_id: sessionId,
+      occurred_at_utc: new Date(nowMs).toISOString(),
+      ...geo,
+      device_type: null,
+      os_name: null,
+      browser_name: null,
+      agent_family: ident.agent_family,
+      endpoint: '/mcp',
+      tool_name: method === 'tools/call' ? toolParamName : sanitizeMcpMethodToolName(method),
+      http_status: errInfo ? errInfo.httpStatus : httpStatus,
+      is_first_party_pwa: 0,
+      props_json: packed.json,
+    });
   }
   return rows;
 }

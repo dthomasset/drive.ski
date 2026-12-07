@@ -7,7 +7,6 @@
  */
 
 import {
-  buildShortPath,
   decodeGeohash,
   encodeGeohash,
   isValidGeohash,
@@ -108,13 +107,19 @@ export async function executeTool(name, args = {}, { baseUrl = 'https://drive.sk
     if (!vm) throw new Error(`Unable to build departure model for ${slug}`);
 
     const bestPt = vm.bestHour !== null ? vm.hourly.find((h) => h.hour === vm.bestHour) : null;
-    const shortPath = buildShortPath({
-      resort: slug,
+    // Use named query params + utm_source=mcp so agent-minted links parse cleanly
+    // across all clients (including cached service workers) while closing the
+    // Agent -> Human spillover attribution loop.
+    const urlParams = new URLSearchParams({
+      to: slug,
       dir,
-      geohash,
-      date: vm.date.date,
-      includeDate: vm.date.key === 'outlook',
+      at: vm.origin.geohash,
     });
+    if (vm.date.key === 'outlook' && vm.date.date) {
+      urlParams.set('date', vm.date.date);
+    }
+    urlParams.set('utm_source', 'mcp');
+    const shortPath = `?${urlParams.toString()}`;
 
     return {
       local_time: vm.localTime,
