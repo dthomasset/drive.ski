@@ -2227,3 +2227,47 @@ test('public HTML pages ship complete OpenGraph, Twitter Card, canonical, JSON-L
     assert.match(html, new RegExp(`js/analytics\\.js\\?v=${ver}`), `${rel} analytics.js version mismatch`);
   }
 });
+
+test('brand guide compliance: V1 switchback mark, canonical palette, PNG dimensions, and dev rules stay locked', () => {
+  const readPngDims = (rel) => {
+    const buf = fs.readFileSync(path.join(ROOT, rel));
+    assert.equal(buf.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${rel} invalid PNG signature`);
+    return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20), colorType: buf[25] };
+  };
+
+  // 1. Canonical Brand Guide, repo GEMINI.md, and situational agent rule exist cleanly without em-dashes
+  for (const rel of ['BRAND_GUIDE.md', 'GEMINI.md', '.agents/rules/brand-and-ui.md']) {
+    const doc = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.ok(doc.length > 200, `${rel} too short`);
+    assert.equal(doc.includes('\u2014'), false, `${rel} must not contain em-dashes`);
+  }
+
+  // 2. CSS declares all canonical brand palette tokens
+  const css = fs.readFileSync(path.join(ROOT, 'styles', 'app.css'), 'utf8');
+  for (const [tok, hex] of [
+    ['--paper', '#faf9f6'], ['--ink', '#111318'], ['--gold', '#c8963e'], ['--green', '#0f766e'],
+    ['--emerald', '#10b981'], ['--amber', '#b45309'], ['--red', '#b91c1c'], ['--line', '#ece8df'],
+  ]) {
+    assert.match(css, new RegExp(`${tok}:\\s*${hex}`, 'i'), `app.css missing ${tok}: ${hex}`);
+  }
+
+  // 3. V1 Switchback SVG and OG card stay strictly on-palette (ban legacy terracotta/off-navy/electric-cyan)
+  const bannedHex = ['#c85a3b', '#1c2430', '#141824', '#38bdf8', '#0f172a'];
+  const iconSvg = fs.readFileSync(path.join(ROOT, 'icons', 'icon.svg'), 'utf8');
+  const ogSvg = fs.readFileSync(path.join(ROOT, 'icons', 'og-card.svg'), 'utf8');
+  for (const hex of bannedHex) {
+    assert.equal(iconSvg.toLowerCase().includes(hex), false, `icon.svg contains deprecated color ${hex}`);
+    assert.equal(ogSvg.toLowerCase().includes(hex), false, `og-card.svg contains deprecated color ${hex}`);
+  }
+  assert.match(iconSvg, /fill="#111318"/i);
+  assert.match(iconSvg, /fill="#faf9f6"/i);
+  assert.match(iconSvg, /fill="#c8963e"/i);
+  assert.match(iconSvg, /fill="#10b981"/i);
+  assert.match(ogSvg, /M 196 108 L 368 108/, 'og-card.svg must embed bare V1 switchback geometry');
+
+  // 4. Rendered raster brand assets match exact pixel specs (and apple-touch-icon is opaque RGB)
+  assert.deepEqual(readPngDims('icons/icon-192.png'), { w: 192, h: 192, colorType: 6 });
+  assert.deepEqual(readPngDims('icons/icon-512.png'), { w: 512, h: 512, colorType: 6 });
+  assert.deepEqual(readPngDims('icons/apple-touch-icon.png'), { w: 180, h: 180, colorType: 2 });
+  assert.deepEqual(readPngDims('icons/og-card.png'), { w: 1200, h: 630, colorType: 2 });
+});
