@@ -1435,6 +1435,32 @@ test('plain-English Why sheet renders road conditions, Attributed minutes, and p
   assert.match(liveBody.innerHTML, /AWD \/ winter tires · MP 214-244/);
   assert.match(liveBody.innerHTML, /ds-ribbon-key__warn">Icy</);
   assert.doesNotMatch(liveBody.innerHTML, /ds-pills|AWD\/4WD or winter tires required/);
+  assert.equal(mockSub.textContent, 'Today · 1h38m (18m slower than normal traffic)');
+  assert.match(liveBody.innerHTML, /Base drive<\/span><span class="ds-bd-val">1h20m</);
+
+  const icyCalmSub = { textContent: '' };
+  const icyCalmBody = { innerHTML: '', querySelector: () => null };
+  renderWhySheetContent({
+    titleEl: mockTitle,
+    subEl: icyCalmSub,
+    bodyEl: icyCalmBody,
+    vm: {
+      dir: 'wb',
+      origin: { displayLabel: 'Boulder', geohash: '9xj5s2' },
+      resort: { slug: 'breck', short: 'Breck', corridorId: 'I-70', caveat: '' },
+      date: { key: 'today', date: '2026-12-07', shortLabel: 'Today', dayKind: 'weekday' },
+      activeAlerts: [],
+      liveCorridor: liveTractionWb,
+      liveRoutes: null,
+      bestHour: 8,
+      strategyOptions: [],
+      hourly: [],
+    },
+    activePt: { hour: 8, label: '8:00 AM', durationS: 7140, durationHuman: '1h59m', delayMin: 0, past: false, closed: false, tempC: -20, snowMmH: 0, attr: { t: 0, w: 0, l: 0 }, candidates: [] },
+  });
+  assert.equal(icyCalmSub.textContent, 'Today · 1h59m · Normal traffic');
+  assert.match(icyCalmBody.innerHTML, /Base drive · -4°F/);
+  assert.doesNotMatch(icyCalmBody.innerHTML, /Clear road/);
   // Geographic mid-label renders on its own dedicated .ds-ribbon-geo row below .ds-ribbon-wrap,
   // never overlaid inside .ds-ribbon-ends where it can collide with endpoint labels.
   assert.match(

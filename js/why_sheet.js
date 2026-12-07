@@ -96,6 +96,14 @@ function apportionMinutes(entries, targetTotal) {
   return scaled.map(({ raw, exact, rem, ...rest }) => rest);
 }
 
+function hasAdverseLiveSurface(vm, activePt) {
+  if (!vm || (vm.date && vm.date.key !== 'today')) return false;
+  const explicitKey = resolveExplicitRouteKey(activePt);
+  const isStandaloneAlt = Boolean(explicitKey && explicitKey in ROUTE_DISPLAY_META);
+  const cond = formatRoadCondition(resolveRouteRoadCondition(vm, explicitKey, isStandaloneAlt));
+  return Boolean(cond && cond.tone === 'warn');
+}
+
 /**
  * Build a reconciled clear-road + traffic + weather + live breakdown whose minutes
  * sum cleanly to the displayed total duration for the stacked section-divider bar.
@@ -138,7 +146,8 @@ export function buildTimeBreakdown(activePt, vm = null) {
   }
 
   const wxTrail = !weatherIncluded && wxDisplay ? wxDisplay : null;
-  const baseName = wxTrail ? `Clear road · ${wxTrail}` : 'Clear road';
+  const baseLabel = hasAdverseLiveSurface(vm, activePt) ? 'Base drive' : 'Clear road';
+  const baseName = wxTrail ? `${baseLabel} · ${wxTrail}` : baseLabel;
   const segments = [
     { kind: 'base', minutes: baseMin, name: baseName, value: baseHuman, label: `${baseName} ${baseHuman}` },
     ...delaySegs,
@@ -351,19 +360,21 @@ export function renderWhySheetContent({ titleEl, subEl, bodyEl, vm, activePt, on
         ? `${vm.origin.displayLabel} → ${vm.resort.short} · ${hrLabel}`
         : `${vm.resort.short} → ${vm.origin.displayLabel} · ${hrLabel}`;
   }
+  const adverseSurface = hasAdverseLiveSurface(vm, activePt);
   if (subEl) {
     const detour = resolveDetourNotice(vm, activePt);
     const dayPrefix = vm.date?.shortLabel ? `${vm.date.shortLabel} · ` : '';
+    const calmLabel = adverseSurface ? 'Normal traffic' : 'Clear roads';
     if (detour) {
       subEl.textContent = `Detour: ${detour.detourName} · ${detour.closedLabel}`;
     } else if (activePt?.closed) {
       subEl.textContent = `${dayPrefix}Closed on ${vm.resort.corridorId}`;
     } else if (activePt && activePt.delayMin >= 5) {
-      subEl.textContent = `${dayPrefix}${activePt.durationHuman} (${activePt.delayMin}m slower than clear roads)`;
+      subEl.textContent = `${dayPrefix}${activePt.durationHuman} (${activePt.delayMin}m slower than ${adverseSurface ? 'normal traffic' : 'clear roads'})`;
     } else if (activePt) {
-      subEl.textContent = `${dayPrefix}${activePt.durationHuman} · Clear roads`;
+      subEl.textContent = `${dayPrefix}${activePt.durationHuman} · ${calmLabel}`;
     } else {
-      subEl.textContent = `${dayPrefix}Clear roads`;
+      subEl.textContent = `${dayPrefix}${calmLabel}`;
     }
   }
 
