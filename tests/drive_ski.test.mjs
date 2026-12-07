@@ -1390,13 +1390,18 @@ test('public repository files contain zero em-dashes, PII, or banned vendor/ML/C
     }
   }
 
-  // Hero stat in app.js must not repeat numeric confidence dot or re-introduce the "Best" pill
+  // Hero in app.js/index.html/app.css must not repeat numeric confidence dot or re-introduce the "Best" or "Tomorrow" pills
   const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
   assert.equal(appSrc.includes('ds-conf-dot'), false);
   assert.equal(appSrc.includes("dataset.action = 'best'"), false);
   assert.equal(appSrc.includes("textContent = 'Best'"), false);
+  assert.equal(appSrc.includes('ds-reset-best'), false);
+  assert.equal(appSrc.includes("dataset.action = 'tomorrow'"), false);
   const indexSrc = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  assert.doesNotMatch(indexSrc, /id="ds-reset-best"[^>]*>Best</);
+  assert.equal(indexSrc.includes('ds-reset-best'), false);
+  assert.equal(indexSrc.includes('ds-reset-pill'), false);
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'styles', 'app.css'), 'utf8');
+  assert.equal(cssSrc.includes('ds-reset-pill'), false);
 
   // about.html lists clean-room public sources explicitly
   const aboutSrc = fs.readFileSync(path.join(ROOT, 'about.html'), 'utf8');

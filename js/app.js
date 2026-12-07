@@ -216,7 +216,6 @@ function renderHero(vm, activePt) {
   const timeEl = document.getElementById('ds-time');
   const statEl = document.getElementById('ds-stat');
   const detourEl = document.getElementById('ds-detour');
-  const resetBtn = document.getElementById('ds-reset-best');
 
   const isScrubbed = state.selectedHour !== null;
   timeEl.classList.remove('ds-time--danger', 'ds-time--muted');
@@ -225,7 +224,6 @@ function renderHero(vm, activePt) {
   if (!isScrubbed && vm.verdict === 'DONT_GO') {
     timeEl.textContent = 'Stay in Bed';
     timeEl.classList.add('ds-time--danger');
-    resetBtn.hidden = true;
     statEl.innerHTML = `<strong>Closure active</strong><span>· ${esc(vm.resort.corridorId)}</span>`;
     return;
   }
@@ -233,9 +231,6 @@ function renderHero(vm, activePt) {
   if (!isScrubbed && vm.pastWindow) {
     timeEl.textContent = 'Passed';
     timeEl.classList.add('ds-time--muted');
-    resetBtn.textContent = 'Tomorrow';
-    resetBtn.dataset.action = 'tomorrow';
-    resetBtn.hidden = false;
     statEl.innerHTML = `<span>Today's ski window passed</span>`;
     return;
   }
@@ -244,20 +239,11 @@ function renderHero(vm, activePt) {
   if (!displayPt) {
     timeEl.textContent = '--:--';
     statEl.textContent = 'No timing available';
-    resetBtn.hidden = true;
     return;
   }
 
   const parts = formatHourParts(displayPt.hour);
   timeEl.innerHTML = `${esc(parts.main)}<span class="ds-ampm">${esc(parts.ampm)}</span>`;
-
-  if (vm.pastWindow) {
-    resetBtn.textContent = 'Tomorrow';
-    resetBtn.dataset.action = 'tomorrow';
-    resetBtn.hidden = false;
-  } else {
-    resetBtn.hidden = true;
-  }
 
   if (displayPt.past && Number.isFinite(displayPt.actualS)) {
     const isInflight = displayPt.actualState === 'inflight';
@@ -705,19 +691,6 @@ function wireControls() {
     state.selectedHour = null;
     state.pendingTripTrigger = 'dir_flip';
     persistState();
-    renderAll();
-  });
-
-  document.getElementById('ds-reset-best')?.addEventListener('click', (e) => {
-    if (e.currentTarget.dataset.action === 'tomorrow' && state.vm) {
-      const tmrw = state.vm.dayOptions.find((d) => d.key === 'tomorrow');
-      if (tmrw) {
-        state.date = tmrw.date;
-        state.explicitDate = true;
-        state.pendingTripTrigger = 'reset_tomorrow';
-      }
-    }
-    state.selectedHour = null;
     renderAll();
   });
 
