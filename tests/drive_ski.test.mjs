@@ -1098,6 +1098,19 @@ test('asymmetric uncertainty bands clamp at free-flow, skew by slope, format cle
   const tightCalm = formatHeroBounds({ durationS: 5400, upBoundMin: 3, dnBoundMin: 1, past: false, closed: false });
   assert.equal(tightCalm, '');
 
+  // Wide server P90 tail on Day-6 low reliability must NOT be double-multiplied to +4h+
+  const wideServerTail = computeAsymmetricUncertaintyBands(
+    [
+      { hour: 5, durationS: 7620, delayMin: 11, loS: 7140, hiS: 13540, rel: 'low', confidence: 65, past: false, closed: false },
+      { hour: 6, durationS: 7860, delayMin: 16, loS: 7340, hiS: 13780, rel: 'low', confidence: 65, past: false, closed: false },
+      { hour: 7, durationS: 8040, delayMin: 18, loS: 7460, hiS: 13960, rel: 'low', confidence: 65, past: false, closed: false },
+    ],
+    { confidencePct: 65, dataQuality: 'high', horizonDays: 6 },
+  );
+  assert.ok(wideServerTail[1].upBoundMin <= 120, `server P90 tail must stay <= 2h, got +${wideServerTail[1].upBoundMin}m`);
+  assert.ok(wideServerTail[1].upBoundMin >= 95, `server P90 tail must preserve >= 95m signal, got +${wideServerTail[1].upBoundMin}m`);
+  assert.doesNotMatch(formatHeroBounds(wideServerTail[1]), /\+[34]h/);
+
   // Storm vs calm reliability scaling & Take 1+2 SVG output (ribbon + scrub calliper + no dsFill)
   const stormFeed = makeSyntheticResortFeed({
     route_days: [

@@ -19,6 +19,9 @@ const REL_SCALE_MOD = 1.32;
 const REL_SCALE_LOW = 1.65;
 const UNMEASURED_QUALITY_SCALE = 1.35;
 const HORIZON_DAY_GROWTH = 0.035;
+const CORE_SPREAD_CAP_S = 1200;
+const MAX_CORE_SCALE = 1.65;
+const MAX_DISPLAY_UP_S = 7200;
 const HERO_BOUND_MIN_SHOW = 5;
 const HERO_BOUND_DN_SHOW = 3;
 
@@ -81,12 +84,15 @@ export function computeAsymmetricUncertaintyBands(
 
     const tier = resolveReliabilityTier(pt.rel, pt.confidence ?? confidencePct);
     const relScale = tier === 'high' ? REL_SCALE_HIGH : tier === 'moderate' ? REL_SCALE_MOD : REL_SCALE_LOW;
-    const scale = relScale * qualScale * horScale;
+    const coreScale = Math.min(MAX_CORE_SCALE, relScale * qualScale * horScale);
 
     const rawUpS = Number.isFinite(pt.hiS) && pt.hiS > baseS ? pt.hiS - baseS : Math.max(240, delayS * 0.32 + 180);
     const rawDnS = Number.isFinite(pt.loS) && pt.loS < baseS ? baseS - pt.loS : Math.min(delayS, Math.max(120, delayS * 0.24));
-    const up2S = Math.max(0, rawUpS * scale * upMult);
-    const dn2S = Math.min(Math.max(0, baseS - freeFlowS), Math.max(0, rawDnS * scale * dnMult));
+    // Server hi_s already includes calibrated P90 storm/incident tails; only scale the core traffic spread
+    const coreUpS = Math.min(rawUpS, CORE_SPREAD_CAP_S);
+    const tailUpS = Math.max(0, rawUpS - CORE_SPREAD_CAP_S);
+    const up2S = Math.min(MAX_DISPLAY_UP_S, Math.max(0, coreUpS * coreScale * upMult + tailUpS));
+    const dn2S = Math.min(Math.max(0, baseS - freeFlowS), Math.max(0, rawDnS * coreScale * dnMult));
 
     return {
       ...pt,

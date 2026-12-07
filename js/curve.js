@@ -14,6 +14,8 @@ const Y_MIN_FREE_FLOW_RATIO = 0.72;
 const Y_MIN_SPAN_S = 3600;
 const Y_SPAN_FREE_FLOW_RATIO = 0.85;
 const Y_TOP_PAD_S = 420;
+const Y_BAND_HEADROOM_MIN_S = 2400;
+const Y_BAND_HEADROOM_RATIO = 0.40;
 
 function esc(str) {
   return String(str ?? '')
@@ -225,15 +227,18 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
   const yBot = hasObserved ? 158 : 148;
   const yBase = hasObserved ? 176 : 166;
 
-  const allDurs = hourly.map((h) => (Number.isFinite(h.curveForecastS) ? h.curveForecastS : h.durationS));
+  const coreDurs = hourly.map((h) => (Number.isFinite(h.curveForecastS) ? h.curveForecastS : h.durationS));
+  const bandHiDurs = [];
   for (const h of hourly) {
-    if (hasObserved && h.past && Number.isFinite(h.actualS)) allDurs.push(h.actualS);
+    if (hasObserved && h.past && Number.isFinite(h.actualS)) coreDurs.push(h.actualS);
     if (!h.past && Number.isFinite(h.s2LoS) && Number.isFinite(h.s2HiS)) {
-      allDurs.push(h.s2LoS, h.s2HiS);
+      coreDurs.push(h.s2LoS);
+      if (Number.isFinite(h.s1HiS)) coreDurs.push(h.s1HiS);
+      bandHiDurs.push(h.s2HiS);
     }
   }
-  const minDur = Math.min(...allDurs);
-  const maxDur = Math.max(...allDurs);
+  const minDur = Math.min(...coreDurs);
+  const coreMaxDur = Math.max(...coreDurs);
   const freeFlowS = Math.min(
     ...hourly.map((h) => {
       const refDurS = Number.isFinite(h.curveForecastS) ? h.curveForecastS : h.durationS;
@@ -241,11 +246,17 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
       return Math.max(MIN_FREE_FLOW_S, refDurS - Math.max(0, refDelayMin) * 60);
     }),
   );
+  const maxBandHi = bandHiDurs.length > 0 ? Math.max(...bandHiDurs) : coreMaxDur;
+  const maxDur = Math.min(
+    maxBandHi,
+    coreMaxDur + Math.max(Y_BAND_HEADROOM_MIN_S, freeFlowS * Y_BAND_HEADROOM_RATIO),
+  );
   const yMin = Math.max(0, Math.min(minDur, freeFlowS) * Y_MIN_FREE_FLOW_RATIO);
   const minProportionalSpan = Math.max(Y_MIN_SPAN_S, freeFlowS * Y_SPAN_FREE_FLOW_RATIO);
   const yMax = Math.max(maxDur + Y_TOP_PAD_S, yMin + minProportionalSpan);
   const span = Math.max(Y_MIN_SPAN_S, yMax - yMin);
   const toY = (s) => yBot - ((s - yMin) / span) * (yBot - yTop);
+  const toBandY = (s) => Math.max(yTop - 2, Math.min(yBot + 2, toY(s)));
 
   const pts = hourly.map((h, i) => {
     const frac = hourly.length > 1 ? i / (hourly.length - 1) : 0.5;
@@ -254,10 +265,10 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
     const y = toY(plotForecastS);
     const actY = hasObserved && h.past && Number.isFinite(h.actualS) ? toY(h.actualS) : null;
     const hasBand = !h.past && !h.closed && Number.isFinite(h.s2HiS) && Number.isFinite(h.s2LoS);
-    const s1LoY = hasBand ? toY(h.s1LoS) : null;
-    const s1HiY = hasBand ? toY(h.s1HiS) : null;
-    const s2LoY = hasBand ? toY(h.s2LoS) : null;
-    const s2HiY = hasBand ? toY(h.s2HiS) : null;
+    const s1LoY = hasBand ? toBandY(h.s1LoS) : null;
+    const s1HiY = hasBand ? toBandY(h.s1HiS) : null;
+    const s2LoY = hasBand ? toBandY(h.s2LoS) : null;
+    const s2HiY = hasBand ? toBandY(h.s2HiS) : null;
     return { ...h, plotForecastS, x, y, actY, s1LoY, s1HiY, s2LoY, s2HiY, frac };
   });
 
@@ -288,7 +299,7 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
     const futurePts = pts.filter((p) => !p.past);
     let peakPt = pts.reduce((best, p) => (p.plotForecastS > best.plotForecastS ? p : best), pts[0]);
     let px = Math.max(44, Math.min(W - 44, peakPt.x));
-    const peakAnchorY = peakPt.s2HiY !== null ? Math.min(peakPt.y, peakPt.s2HiY) : peakPt.y;
+    const peakAnchorY = peakPt.s1HiY !== null ? Math.max(peakPt.y - 24, Math.min(peakPt.y, peakPt.s1HiY)) : peakPt.y;
     let py = Math.max(hasObserved ? 35 : 15, peakAnchorY - 8);
 
     if (hasObserved) {
@@ -296,7 +307,7 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
       if (obsAboveNearPeak && futurePts.length > 0) {
         peakPt = futurePts.reduce((best, p) => (p.plotForecastS > best.plotForecastS ? p : best), futurePts[0]);
         px = Math.max(44, Math.min(W - 44, peakPt.x + 18));
-        const futAnchorY = peakPt.s2HiY !== null ? Math.min(peakPt.y, peakPt.s2HiY) : peakPt.y;
+        const futAnchorY = peakPt.s1HiY !== null ? Math.max(peakPt.y - 24, Math.min(peakPt.y, peakPt.s1HiY)) : peakPt.y;
         py = Math.max(35, futAnchorY - 8);
       }
     }
