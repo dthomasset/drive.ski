@@ -799,25 +799,36 @@ async function init() {
 
   wireControls();
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
   }
 
+  let indexData;
+  let feedersData;
+  let placesData;
   try {
-    const [indexData, feedersData, placesData] = await Promise.all([
+    [indexData, feedersData, placesData] = await Promise.all([
       fetchJson('api/v1/index.json'),
       fetchJson('api/v1/feeders.json').catch(() => null),
       fetchJson('api/v1/places.json').catch(() => null),
       getResortFeed(state.resort),
     ]);
-    state.index = indexData;
-    state.feeders = feedersData;
-    state.places = placesData;
-    state.pendingTripTrigger = 'initial';
-    renderAll();
   } catch (err) {
     trackClientError('feed_load', err);
     const statEl = document.getElementById('ds-stat');
     if (statEl) statEl.textContent = 'Unable to load live feed.';
+    return;
+  }
+
+  state.index = indexData;
+  state.feeders = feedersData;
+  state.places = placesData;
+  state.pendingTripTrigger = 'initial';
+  try {
+    renderAll();
+  } catch (err) {
+    trackClientError('render', err);
+    const statEl = document.getElementById('ds-stat');
+    if (statEl) statEl.textContent = 'Display error. Reload to refresh.';
   }
 }
 

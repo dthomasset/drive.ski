@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -1757,4 +1758,160 @@ test('clean-room eldora medium provenance suppresses Unmeasured canyon and forma
   assert.equal(vmUnmeasured.alertHeadline, 'Unmeasured canyon');
   assert.equal(resolveHourAlert(vmUnmeasured, vmUnmeasured.hourly[0]).headline, 'Unmeasured canyon');
   assert.deepEqual(vmUnmeasured.resort.publicTelemetrySources, []);
+});
+
+test('versioned importmap and network-first service worker prevent HTML-vs-JS cache skew', () => {
+  const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const indexSrc = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
+
+  const verMatch = swSrc.match(/const ASSET_VERSION = '(\d+)';/);
+  assert.ok(verMatch, 'sw.js must declare numeric ASSET_VERSION');
+  const ver = verMatch[1];
+
+  // index.html stylesheet, entrypoint, and importmap must share ASSET_VERSION
+  assert.match(indexSrc, new RegExp(`href="styles/app\\.css\\?v=${ver}"`));
+  assert.match(indexSrc, new RegExp(`src="js/app\\.js\\?v=${ver}"`));
+  const mapMatch = indexSrc.match(/<script type="importmap">([\s\S]*?)<\/script>/);
+  assert.ok(mapMatch, 'index.html must include an importmap pinning JS modules');
+  const importMap = JSON.parse(mapMatch[1]);
+
+  // Every non-entrypoint module under js/ must be pinned in the importmap to ?v=<ASSET_VERSION>
+  const walkJs = (dir, prefix = './js') => {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const rel = `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) out.push(...walkJs(path.join(dir, entry.name), rel));
+      else if (entry.name.endsWith('.js') && rel !== './js/app.js') out.push(rel);
+    }
+    return out;
+  };
+  const allModules = walkJs(path.join(ROOT, 'js'));
+  assert.ok(allModules.length >= 8);
+  for (const mod of allModules) {
+    assert.equal(
+      importMap.imports[mod],
+      `${mod}?v=${ver}`,
+      `importmap must pin ${mod} to ?v=${ver}`,
+    );
+  }
+
+  // Service worker must bypass browser HTTP cache during install and serve navigations network-first
+  assert.match(swSrc, /cache:\s*'reload'/);
+  assert.match(swSrc, /networkFirst\(/);
+  assert.match(swSrc, /cacheFirstVersioned\(/);
+  assert.doesNotMatch(swSrc, /return cached \|\| network/);
+
+  // app.js must register sw.js with updateViaCache: 'none' and separate fetch vs render errors
+  assert.match(appSrc, /register\('\.\/sw\.js',\s*\{\s*updateViaCache:\s*'none'\s*\}\)/);
+  assert.match(appSrc, /trackClientError\('render',\s*err\)/);
+});
+
+test('service worker handles offline query navigations, redirects, and cache-first versioned modules', async () => {
+  const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const listeners = {};
+  const stores = new Map();
+  const origin = 'https://drive.ski';
+  const toKey = (reqOrUrl) => new URL(typeof reqOrUrl === 'string' ? reqOrUrl : reqOrUrl.url, origin).href;
+  const openStore = (name) => {
+    if (!stores.has(name)) stores.set(name, new Map());
+    const map = stores.get(name);
+    return {
+      put: async (k, v) => { map.set(toKey(k), v); },
+    };
+  };
+  const cachesStub = {
+    open: async (name) => openStore(name),
+    keys: async () => [...stores.keys()],
+    delete: async (k) => stores.delete(k),
+    match: async (reqOrUrl, opts = {}) => {
+      const target = new URL(toKey(reqOrUrl));
+      for (const map of stores.values()) {
+        for (const [k, v] of map.entries()) {
+          if (opts.ignoreSearch) {
+            const u = new URL(k);
+            if (u.origin === target.origin && u.pathname === target.pathname) return v;
+          } else if (k === target.href) {
+            return v;
+          }
+        }
+      }
+      return undefined;
+    },
+  };
+
+  let fetchBehavior = async () => { throw new Error('offline'); };
+  const fetchCalls = [];
+  const sandbox = {
+    URL,
+    Request: class FakeRequest {
+      constructor(input, init = {}) {
+        this.url = typeof input === 'string' ? input : input.url;
+        this.method = init.method || input?.method || 'GET';
+        this.mode = input?.mode === 'navigate' && Object.keys(init).length > 0 ? 'same-origin' : (init.mode || input?.mode || 'cors');
+        this.redirect = init.redirect || input?.redirect || 'follow';
+        this.cache = init.cache || input?.cache || 'default';
+      }
+    },
+    caches: cachesStub,
+    fetch: async (req) => {
+      fetchCalls.push(req);
+      return fetchBehavior(req);
+    },
+    self: {
+      location: { origin },
+      skipWaiting: () => Promise.resolve(),
+      clients: { claim: () => Promise.resolve() },
+      addEventListener: (type, fn) => { listeners[type] = fn; },
+    },
+  };
+  vm.runInNewContext(swSrc, sandbox);
+
+  const ver = swSrc.match(/const ASSET_VERSION = '(\d+)';/)[1];
+  const shellCache = openStore(`drive-ski-shell-v${ver}`);
+  const rootRes = { ok: true, status: 200, redirected: false, body: 'ROOT_HTML', clone() { return this; } };
+  const appRes = { ok: true, status: 200, redirected: false, body: 'APP_JS', clone() { return this; } };
+  await shellCache.put(`${origin}/`, rootRes);
+  await shellCache.put(`${origin}/js/app.js?v=${ver}`, appRes);
+
+  const dispatchFetch = async (req) => {
+    let respPromise = null;
+    const waitPromises = [];
+    listeners.fetch({
+      request: req,
+      respondWith: (p) => { respPromise = p; },
+      waitUntil: (p) => { waitPromises.push(p); },
+    });
+    const res = await respPromise;
+    await Promise.all(waitPromises);
+    return res;
+  };
+
+  // 1. Offline query-string navigation falls back to precached '/' via ignoreSearch
+  const offlineNav = await dispatchFetch({ url: `${origin}/?r=abasin&d=eb&g=9xj70`, method: 'GET', mode: 'navigate', redirect: 'manual' });
+  assert.equal(offlineNav.body, 'ROOT_HTML');
+
+  // 2. Versioned ?v=<ASSET_VERSION> module hits cache-first with zero network fetch
+  const beforeCalls = fetchCalls.length;
+  const cachedApp = await dispatchFetch({ url: `${origin}/js/app.js?v=${ver}`, method: 'GET', mode: 'cors' });
+  assert.equal(cachedApp.body, 'APP_JS');
+  assert.equal(fetchCalls.length, beforeCalls);
+
+  // 3. Online navigation passes redirect: 'manual' through and stores under query-stripped key
+  const opaqueRedirect = { ok: false, status: 0, type: 'opaqueredirect', redirected: false, clone() { return this; } };
+  fetchBehavior = async (req) => {
+    assert.equal(req.cache, 'no-cache');
+    assert.equal(req.redirect, 'manual');
+    return opaqueRedirect;
+  };
+  const navRedir = await dispatchFetch({ url: `${origin}/about?ref=x`, method: 'GET', mode: 'navigate', redirect: 'manual' });
+  assert.equal(navRedir.type, 'opaqueredirect');
+
+  // Online 200 navigation caches under query-stripped path so SHELL_CACHE does not grow unbounded
+  const freshHtml = { ok: true, status: 200, redirected: false, body: 'FRESH_HTML', clone() { return this; } };
+  fetchBehavior = async () => freshHtml;
+  const navOk = await dispatchFetch({ url: `${origin}/?r=breck&d=wb&g=9xj70`, method: 'GET', mode: 'navigate', redirect: 'manual' });
+  assert.equal(navOk.body, 'FRESH_HTML');
+  assert.equal(stores.get(`drive-ski-shell-v${ver}`).has(`${origin}/?r=breck&d=wb&g=9xj70`), false);
+  assert.equal(stores.get(`drive-ski-shell-v${ver}`).get(`${origin}/`).body, 'FRESH_HTML');
 });

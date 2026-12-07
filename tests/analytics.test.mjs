@@ -246,7 +246,7 @@ test('returning visitor counts increment across sessions and compute lead-time b
 
 test('service worker serves analytics.js network-first with offline cache fallback and about.html truthfully discloses beacons', () => {
   const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.equal(swSrc.includes("'./js/analytics.js'"), true);
+  assert.equal(swSrc.includes('./js/analytics.js'), true);
   assert.match(swSrc, /url\.pathname\.endsWith\('\/js\/analytics\.js'\)/);
   assert.match(swSrc, /caches\.match\(req\)/);
   assert.equal(swSrc.includes("if (url.pathname.endsWith('/js/analytics.js')) return;"), false);

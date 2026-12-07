@@ -15,7 +15,7 @@
   <link rel="alternate" type="application/json" title="Drive.Ski Master Catalog" href="api/v1/index.json" />
   <link rel="alternate" type="application/json" title="Drive.Ski Corridor Feed" href="api/v1/corridor.json" />
   <link rel="describedby" type="text/plain" title="Agent Handbook (llms.txt)" href="llms.txt" />
-  <link rel="stylesheet" href="styles/app.css" />
+  <link rel="stylesheet" href="styles/app.css?v=21" />
 </head>
 <body>
   <a href="#ds-main" class="skip-link">Skip to departure time</a>
@@ -151,6 +151,21 @@
 
   <div id="ds-toast" class="ds-toast" role="status" aria-live="polite" hidden></div>
 
-  <script type="module" src="js/app.js"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "./js/analytics.js": "./js/analytics.js?v=21",
+      "./js/curve.js": "./js/curve.js?v=21",
+      "./js/geohash.js": "./js/geohash.js?v=21",
+      "./js/places_search.js": "./js/places_search.js?v=21",
+      "./js/sheets/receipts.js": "./js/sheets/receipts.js?v=21",
+      "./js/sheets/receipts_data.js": "./js/sheets/receipts_data.js?v=21",
+      "./js/uncertainty.js": "./js/uncertainty.js?v=21",
+      "./js/view_model.js": "./js/view_model.js?v=21",
+      "./js/why_sheet.js": "./js/why_sheet.js?v=21"
+    }
+  }
+  </script>
+  <script type="module" src="js/app.js?v=21"></script>
 </body>
 </html>

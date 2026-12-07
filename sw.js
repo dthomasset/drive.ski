@@ -1,6 +1,8 @@
-/* drive.ski service worker: cache-first static shell, network-first live telemetry */
-const SHELL_CACHE = 'drive-ski-shell-v20';
-const DATA_CACHE = 'drive-ski-data-v20';
+/* drive.ski service worker: network-first HTML/data/analytics, cache-first versioned shell */
+const ASSET_VERSION = '21';
+const SHELL_CACHE = `drive-ski-shell-v${ASSET_VERSION}`;
+const DATA_CACHE = `drive-ski-data-v${ASSET_VERSION}`;
+const VER_QS = `?v=${ASSET_VERSION}`;
 
 const SHELL_URLS = [
   './',
@@ -8,25 +10,80 @@ const SHELL_URLS = [
   './about.html',
   './agents.html',
   './manifest.webmanifest',
-  './styles/app.css',
-  './js/analytics.js',
-  './js/app.js',
-  './js/curve.js',
-  './js/geohash.js',
-  './js/places_search.js',
-  './js/sheets/receipts.js',
-  './js/sheets/receipts_data.js',
-  './js/uncertainty.js',
-  './js/view_model.js',
-  './js/why_sheet.js',
+  `./styles/app.css${VER_QS}`,
+  `./js/analytics.js${VER_QS}`,
+  `./js/app.js${VER_QS}`,
+  `./js/curve.js${VER_QS}`,
+  `./js/geohash.js${VER_QS}`,
+  `./js/places_search.js${VER_QS}`,
+  `./js/sheets/receipts.js${VER_QS}`,
+  `./js/sheets/receipts_data.js${VER_QS}`,
+  `./js/uncertainty.js${VER_QS}`,
+  `./js/view_model.js${VER_QS}`,
+  `./js/why_sheet.js${VER_QS}`,
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
 ];
 
+async function precacheFresh(cache) {
+  await Promise.all(
+    SHELL_URLS.map(async (url) => {
+      const res = await fetch(new Request(url, { cache: 'reload' }));
+      if (!res.ok) throw new Error(`Precache failed (${res.status}): ${url}`);
+      await cache.put(url, res);
+    }),
+  );
+}
+
+function saveToCache(event, cacheName, cacheKey, response) {
+  const copy = response.clone();
+  const write = caches
+    .open(cacheName)
+    .then((cache) => cache.put(cacheKey, copy))
+    .catch(() => {});
+  if (typeof event.waitUntil === 'function') event.waitUntil(write);
+}
+
+async function offlineFallback(req, isNavigate) {
+  const exact = await caches.match(req);
+  if (exact) return exact;
+  const ignoreSearch = await caches.match(req, { ignoreSearch: true });
+  if (ignoreSearch) return ignoreSearch;
+  if (isNavigate) {
+    const root = await caches.match('./');
+    if (root) return root;
+  }
+  throw new Error(`Offline and uncached: ${req.url}`);
+}
+
+async function networkFirst(event, req, cacheName, { bypassHttpCache = false, cacheKey = req } = {}) {
+  const isNavigate = req.mode === 'navigate';
+  try {
+    const fetchReq = bypassHttpCache ? new Request(req, { cache: 'no-cache' }) : req;
+    const res = await fetch(fetchReq);
+    if (res.ok && !res.redirected) {
+      saveToCache(event, cacheName, cacheKey, res);
+    }
+    return res;
+  } catch {
+    return offlineFallback(req, isNavigate);
+  }
+}
+
+async function cacheFirstVersioned(event, req) {
+  const cached = await caches.match(req);
+  if (cached) return cached;
+  const res = await fetch(req);
+  if (res.ok && !res.redirected) {
+    saveToCache(event, SHELL_CACHE, req, res);
+  }
+  return res;
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_URLS)).then(() => self.skipWaiting()),
+    caches.open(SHELL_CACHE).then((cache) => precacheFresh(cache)).then(() => self.skipWaiting()),
   );
 });
 
@@ -47,48 +104,27 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+
   if (url.pathname.endsWith('/js/analytics.js')) {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(SHELL_CACHE).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => caches.match(req)),
-    );
+    event.respondWith(networkFirst(event, req, SHELL_CACHE, { bypassHttpCache: true }));
     return;
   }
 
   if (url.pathname.includes('/api/v1/')) {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(DATA_CACHE).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => caches.match(req)),
-    );
+    event.respondWith(networkFirst(event, req, DATA_CACHE));
     return;
   }
 
+  if (req.mode !== 'navigate' && url.searchParams.get('v') === ASSET_VERSION) {
+    event.respondWith(cacheFirstVersioned(event, req));
+    return;
+  }
+
+  const cacheKey = req.mode === 'navigate' ? `${url.origin}${url.pathname}` : req;
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const network = fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(SHELL_CACHE).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || network;
+    networkFirst(event, req, SHELL_CACHE, {
+      bypassHttpCache: req.mode === 'navigate' || !url.searchParams.has('v'),
+      cacheKey,
     }),
   );
 });
