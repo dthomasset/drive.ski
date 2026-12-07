@@ -258,6 +258,8 @@ export function createEdgeHandler({ fetchImpl = fetch, nowFn = () => Date.now() 
       if (
         pathname.startsWith('/api/') ||
         pathname.startsWith('/.well-known/') ||
+        pathname === '/blog' ||
+        pathname.startsWith('/blog/') ||
         PASSTHROUGH_EXACT_PATHS.has(pathname)
       ) {
         return handlePassthrough(pathname, request, env, ctx, fetchImpl, nowMs, startedAt);

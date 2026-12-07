@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>drive.ski Field Notes</title>
+    <link>https://drive.ski/blog/</link>
+    <description>Build-in-the-open dispatches on AI agent data diffusion, $0/month clean-room mountain telemetry infrastructure, and agent-first synthesized data.</description>
+    <language>en-us</language>
+    <lastBuildDate>Mon, 07 Dec 2026 02:50:00 GMT</lastBuildDate>
+    <atom:link href="https://drive.ski/blog/rss.xml" rel="self" type="application/rss+xml" />
+    <item>
+      <title>Day Zero: What Happened in the First 7 Hours After Publishing a Ski Traffic MCP Server</title>
+      <link>https://drive.ski/blog/launch-day-zero.html</link>
+      <guid isPermaLink="true">https://drive.ski/blog/launch-day-zero.html</guid>
+      <pubDate>Mon, 07 Dec 2026 02:50:00 GMT</pubDate>
+      <description>Nine seconds after the Official MCP Registry verified our domain, automated crawlers and trust probers hit drive.ski from 22 countries and 56 cities. Live Day-0 forensics and our open agent diffusion observatory.</description>
+    </item>
+    <item>
+      <title>The $0/Month Stack: Running a Live Traffic Forecast, PWA, MCP Server, and Analytics Observatory for Free</title>
+      <link>https://drive.ski/blog/zero-dollar-infrastructure.html</link>
+      <guid isPermaLink="true">https://drive.ski/blog/zero-dollar-infrastructure.html</guid>
+      <pubDate>Mon, 07 Dec 2026 02:51:00 GMT</pubDate>
+      <description>Complete $0/month clean-room architecture teardown: GitHub Pages static JSON snapshots, Cloudflare Workers + D1 Free, public-domain CDOT/NWS/Census/OSRM pipelines, and outbound-only SQLite sync.</description>
+    </item>
+    <item>
+      <title>Agent-First Synthesized Data: Designing Machine-Readable Truth to Make Human Lives Better</title>
+      <link>https://drive.ski/blog/agent-first-synthesized-data.html</link>
+      <guid isPermaLink="true">https://drive.ski/blog/agent-first-synthesized-data.html</guid>
+      <pubDate>Mon, 07 Dec 2026 02:52:00 GMT</pubDate>
+      <description>Why dumping raw sensor APIs on LLMs fails, and how pre-synthesized, provenance-tagged, self-graded decision telemetry serves both AI agents and Saturday-morning skiers from one shared model.</description>
+    </item>
+    <item>
+      <title>The Antigravity Execution Harness: How One Engineer Ships Production Systems With AI Agents</title>
+      <link>https://drive.ski/blog/antigravity-execution-harness.html</link>
+      <guid isPermaLink="true">https://drive.ski/blog/antigravity-execution-harness.html</guid>
+      <pubDate>Mon, 07 Dec 2026 02:55:00 GMT</pubDate>
+      <description>Behind the scenes of the Google Antigravity execution harness powering drive.ski: outward research capture, cross-family adversarial critics, mechanical AST gates, and hermetic tests.</description>
+    </item>
+  </channel>
+</rss>

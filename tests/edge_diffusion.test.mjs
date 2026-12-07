@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 import { classifyNetworkClass } from '../edge/asn_classes.mjs';
 import {
@@ -404,4 +409,94 @@ test('MCP batch preserves clientInfo, logs notifications/resources, and matches 
   assert.equal(db.inserted[3].event_name, 'agent_mcp_call');
   assert.equal(db.inserted[3].tool_name, 'list_resorts');
   assert.equal(db.inserted[3].http_status, 200);
+});
+
+test('blog routes skip human browsers, log AI fetchers, LinkedIn unfurlers, RSS, and enforce HTML editorial hygiene', async () => {
+  const originFetch = async () => new Response('<html>blog</html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+  const db = makeFakeD1();
+  const ctx = makeFakeCtx();
+  const worker = createEdgeHandler({ fetchImpl: originFetch, nowFn: () => Date.parse('2026-12-07T02:50:00Z') });
+  const env = { ANALYTICS_DB: db, ANALYTICS_SALT: 'salt-blog' };
+
+  // Human Chrome on /blog/launch-day-zero.html -> NOT logged at edge
+  await worker.fetch(
+    attachCf(
+      new Request('https://drive.ski/blog/launch-day-zero.html?utm_source=linkedin', {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0 Safari/537.36' },
+      }),
+      { city: 'Denver', regionCode: 'CO', country: 'US', asn: 7922, asOrganization: 'Comcast' },
+    ),
+    env,
+    ctx,
+  );
+  // LinkedInBot unfurling post -> logged as social_unfurl
+  await worker.fetch(
+    attachCf(
+      new Request('https://drive.ski/blog/launch-day-zero.html', {
+        headers: { 'User-Agent': 'LinkedInBot/1.0 (compatible; Mozilla/5.0)', 'CF-Connecting-IP': '108.174.10.20' },
+      }),
+      { city: 'Sunnyvale', regionCode: 'CA', country: 'US', asn: 14413, asOrganization: 'LinkedIn Corporation' },
+    ),
+    env,
+    ctx,
+  );
+  // Perplexity-User reading blog post -> logged as agent_page_fetch
+  await worker.fetch(
+    attachCf(
+      new Request('https://drive.ski/blog/agent-first-synthesized-data.html', {
+        headers: { 'User-Agent': 'Perplexity-User/1.0', 'CF-Connecting-IP': '54.236.10.10' },
+      }),
+      { city: 'Ashburn', regionCode: 'VA', country: 'US', asn: 16509, asOrganization: 'Amazon.com, Inc.' },
+    ),
+    env,
+    ctx,
+  );
+  // RSS feed fetch -> logged as agent_api_fetch
+  await worker.fetch(
+    attachCf(
+      new Request('https://drive.ski/blog/rss.xml', {
+        headers: { 'User-Agent': 'Feedly/1.0', 'CF-Connecting-IP': '52.10.10.10' },
+      }),
+      { city: 'Ashburn', regionCode: 'VA', country: 'US', asn: 16509, asOrganization: 'Amazon.com, Inc.' },
+    ),
+    env,
+    ctx,
+  );
+  await ctx.flush();
+
+  assert.equal(db.inserted.length, 3);
+  const liRow = db.inserted.find((r) => r.event_name === 'social_unfurl');
+  assert.ok(liRow);
+  assert.equal(liRow.endpoint, '/blog/launch-day-zero.html');
+  assert.equal(JSON.parse(liRow.props_json).agent_subfamily, 'linkedinbot');
+
+  const pxRow = db.inserted.find((r) => r.event_name === 'agent_page_fetch');
+  assert.ok(pxRow);
+  assert.equal(pxRow.agent_family, 'perplexity');
+
+  const rssRow = db.inserted.find((r) => r.endpoint === '/blog/rss.xml');
+  assert.ok(rssRow);
+  assert.equal(rssRow.event_name, 'agent_api_fetch');
+
+  // Editorial hygiene: all 4 blog HTML pages + RSS exist, contain zero em-dashes, opt into text-scale, and track page_viewed
+  const blogPages = [
+    'blog/index.html',
+    'blog/launch-day-zero.html',
+    'blog/zero-dollar-infrastructure.html',
+    'blog/agent-first-synthesized-data.html',
+    'blog/antigravity-execution-harness.html',
+  ];
+  for (const rel of blogPages) {
+    const html = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.equal(html.includes('\u2014'), false, `${rel} contains em-dash`);
+    assert.equal(html.includes('&mdash;'), false, `${rel} contains &mdash;`);
+    assert.ok(html.includes('<meta name="text-scale" content="scale" />'), `${rel} missing text-scale meta`);
+    assert.ok(html.includes("analytics.track('page_viewed'"), `${rel} missing first-party page_viewed beacon`);
+  }
+  const rssXml = fs.readFileSync(path.join(ROOT, 'blog', 'rss.xml'), 'utf8');
+  assert.ok(rssXml.includes('<rss version="2.0"'));
+  assert.ok(rssXml.includes('launch-day-zero.html'));
+  assert.ok(rssXml.includes('zero-dollar-infrastructure.html'));
+  assert.ok(rssXml.includes('agent-first-synthesized-data.html'));
+  assert.ok(rssXml.includes('antigravity-execution-harness.html'));
 });

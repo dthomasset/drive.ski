@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="text-scale" content="scale" />
+  <meta name="theme-color" content="#faf9f6" />
+  <meta name="description" content="Why raw sensor APIs fail both LLMs and people, and how pre-synthesized, provenance-tagged, self-graded decision telemetry makes AI agents genuinely helpful for everyday human decisions." />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="Agent-First Synthesized Data: Designing Machine-Readable Truth to Make Human Lives Better" />
+  <meta property="og:description" content="Stop making AI agents burn 50,000 tokens stitching raw DOT feeds. Publish pre-synthesized, self-graded decision primitives with explicit uncertainty and public receipts." />
+  <meta property="og:url" content="https://drive.ski/blog/agent-first-synthesized-data.html" />
+  <link rel="canonical" href="https://drive.ski/blog/agent-first-synthesized-data.html" />
+  <link rel="alternate" type="application/rss+xml" title="drive.ski Field Notes RSS" href="https://drive.ski/blog/rss.xml" />
+  <link rel="icon" type="image/svg+xml" href="../icons/icon.svg" />
+  <link rel="stylesheet" href="../styles/app.css" />
+  <link rel="stylesheet" href="../styles/blog.css" />
+  <title>Agent-First Synthesized Data | drive.ski</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    "headline": "Agent-First Synthesized Data: Designing Machine-Readable Truth to Make Human Lives Better",
+    "datePublished": "2026-12-06T19:52:00-07:00",
+    "dateModified": "2026-12-06T19:52:00-07:00",
+    "author": { "@type": "Person", "name": "Dan Thomasset" },
+    "publisher": { "@type": "Organization", "name": "drive.ski", "url": "https://drive.ski" },
+    "mainEntityOfPage": "https://drive.ski/blog/agent-first-synthesized-data.html",
+    "description": "The design philosophy behind drive.ski: pre-synthesized, provenance-tagged, self-graded telemetry built simultaneously for AI agents and real humans."
+  }
+  </script>
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to article</a>
+  <div class="ds-blog-shell">
+    <header class="ds-blog-top">
+      <a href="./" class="ds-blog-back">&larr; Field Notes</a>
+      <nav class="ds-blog-nav" aria-label="Site">
+        <a href="../">App</a>
+        <a href="../agents.html">Agents &amp; MCP</a>
+        <a href="../about.html">About</a>
+        <a href="rss.xml">RSS</a>
+      </nav>
+    </header>
+
+    <main id="main-content" tabindex="-1">
+      <header class="ds-blog-header">
+        <div class="ds-blog-kicker">DISPATCH 03 · PHILOSOPHY</div>
+        <h1 class="ds-blog-title">Agent-First Synthesized Data: Designing Machine-Readable Truth to Make Human Lives Better</h1>
+        <p class="ds-blog-lead">
+          Most of the open web was written to hold human eyeballs on pages full of ads, while most APIs dump raw sensor tables that force every caller to rediscover domain physics from scratch. Neither pattern works well in an era where AI agents mediate real-world decisions.
+        </p>
+        <div class="ds-blog-meta">
+          <span>Published 2026-12-06</span>
+          <span>·</span>
+          <span>6 min read</span>
+          <span>·</span>
+          <span>Series: Build in the Open (3 of 4)</span>
+        </div>
+      </header>
+
+      <article class="ds-article" style="margin-top: 1.5rem;">
+        <p>
+          Ask a frontier AI assistant today: <em>"When should I leave Denver for Breckenridge tomorrow morning?"</em> Even with live web search, it usually scrapes three generic travel blogs, quotes a static Thursday PDF, misses that a storm arrives at 9 AM rather than 5 AM, and tells you to leave at 5:30 AM out of habit.
+        </p>
+
+        <p>
+          Now hand that same model raw highway telemetry instead: 400 CDOT radar stations, OpenTMS incident GeoJSON, NWS winter storm polygons, historical traffic counts, and road closure banners. It burns 50,000 tokens trying to join mileposts to ski resorts, confuses eastbound with westbound sensors, invents a detour through Georgetown Canyon that does not exist, and recommends waiting for an evening dinner at Eldora or Arapahoe Basin (day-only ski areas that close at 4:00 PM with no evening village).
+        </p>
+
+        <p>
+          <strong>Raw data is not enough, and prose blogs are too lossy.</strong> The missing layer of the agentic web is <em>agent-first synthesized data</em>: compact, domain-engineered, self-graded decision primitives designed so both an AI assistant and a human being can act on the exact same truth in seconds.
+        </p>
+
+        <h2>1. Four Rules of Agent-First Synthesized Data</h2>
+
+        <p>
+          While building <a href="../">drive.ski</a>, we converged on four design invariants that treat machine consumers and human skiers with equal respect:
+        </p>
+
+        <ol>
+          <li>
+            <strong>Synthesize the decision, keep the receipts underneath.</strong> A single fetch to <code>/api/v1/resorts/breck.json</code> or one MCP call to <code>get_ski_departure</code> returns a clear verdict, best departure window, hour-by-hour door-to-door curve, active closures, and escape-route checks. An agent does not need to reinvent mountain highway physics inside its context window, yet every underlying constraint remains inspectable.
+          </li>
+          <li>
+            <strong>Encode domain guardrails directly in the schema.</strong> Never expect an LLM to memorize local geography or failure modes. Our feeds explicitly emit <code>verdict: "WINDOW_PASSED"</code> when today's ski window is over, <code>has_evening_town: false</code> for day-only areas so agents never suggest apres-ski waits where no town exists, and explicit <code>data_quality: "low_unmeasured"</code> caveats on secondary canyons without permanent counters.
+          </li>
+          <li>
+            <strong>Separate measured reality from modeled forecasts, and grade yourself publicly.</strong> Every locked forecast call is graded automatically against actual CDOT radar speeds and published to <code>/api/v1/receipts.json</code> and the <em>How We Did</em> sheet, hits and misses alike. In a world flooded with confident AI guesses, verifiable calibration is the only real moat and the only ethical way to publish guidance.
+          </li>
+          <li>
+            <strong>Always hand back a human-verifiable, privacy-safe bridge.</strong> Every MCP response includes a zero-login <code>short_url</code> using an anonymous 6-character geohash neighborhood box (about 0.75 x 0.4 miles, covering hundreds of homes, never a street address). When an agent answers a skier's question, the skier can tap one link to inspect the full curve themselves and drop it straight into a Friday-night carpool group chat.
+          </li>
+        </ol>
+
+        <div class="ds-callout">
+          <div class="ds-callout__label">One Engine, Zero Drift</div>
+          At drive.ski, the mobile PWA and the hosted MCP server execute the exact same pure JavaScript model over the exact same 15-minute static JSON feeds. Agents are not second-class scrapers; they are first-class readers of the same calibrated truth humans see.
+        </div>
+
+        <h2>2. Why This Makes Human Lives Better</h2>
+
+        <p>
+          It is easy to treat "agent-first" as a buzzword for replacing humans. In practice, the opposite happens when you apply it to everyday physical logistics.
+        </p>
+
+        <p>
+          Nobody wakes up excited to compare highway radar tables, check traction laws, and cross-reference snowband arrival hours at 5:15 AM. What people want is an extra hour of sleep when a storm is actually holding off, a guilt-free "stay in bed" signal when I-70 is going to turn into a parking lot, and an honest heads-up before they spend four hours stuck behind a jackknifed semi at Floyd Hill.
+        </p>
+
+        <p>
+          Whether a skier opens <code>drive.ski</code> directly on their phone, asks Claude or ChatGPT on Friday night while packing skis, or taps a link a friend dropped in a group chat, clean synthesized data quietly removes friction and gives people back hours of their weekend.
+        </p>
+
+        <h2>3. The Real Open Question We Are Measuring</h2>
+
+        <p>
+          Building agent-first synthesized data in the open raises a genuinely fascinating empirical question: <strong>when a solo builder publishes genuinely calibrated, zero-auth, decision-grade telemetry for a specific real-world domain, how does it actually diffuse?</strong>
+        </p>
+
+        <div class="ds-table-wrap">
+          <table class="ds-table">
+            <thead>
+              <tr>
+                <th>Question</th>
+                <th>How We Are Measuring It</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Which discovery standard actually drives real usage?</td>
+                <td>Head-to-head edge logs across <code>/mcp</code>, <code>/llms.txt</code>, <code>/SKILL.md</code>, <code>/openapi.json</code>, and <code>agent-card.json</code>.</td>
+              </tr>
+              <tr>
+                <td>How much "agent traffic" is real demand vs. directory echo?</td>
+                <td>Separating federated registry mirrors and security probers from ski-cadence and storm-correlated tool calls.</td>
+              </tr>
+              <tr>
+                <td>Do agents send humans back, or keep answers zero-click?</td>
+                <td>Tracking AI referrers (<code>chatgpt.com</code>, <code>claude.ai</code>, <code>perplexity.ai</code>), <code>utm_source=mcp</code> short links, and dark-social unfurlers.</td>
+              </tr>
+              <tr>
+                <td>What is the "Zero-to-Citation" latency?</td>
+                <td>Running a weekly hermetic web-search panel to see how many days it takes before frontier models organically cite <code>drive.ski</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>
+          We will keep publishing updates right here in <a href="./">Field Notes</a> as real winter storms hit I-70 and real adoption curves emerge. If you are building specialized, self-graded data surfaces for humans and agents, or if you spot a forecast we missed, drop a note at <a href="mailto:dan@drive.ski?subject=Agent-First%20Synthesized%20Data">dan@drive.ski</a>.
+        </p>
+
+        <nav class="ds-post-pager" aria-label="Post navigation">
+          <a href="zero-dollar-infrastructure.html">&larr; Prev: The $0/Month Stack</a>
+          <a href="antigravity-execution-harness.html">Next: The Antigravity Harness &rarr;</a>
+        </nav>
+      </article>
+    </main>
+
+    <footer class="ds-blog-footer">
+      <span>drive.ski · Build in the Open</span>
+      <span>
+        <a href="rss.xml">RSS</a> ·
+        <a href="../agents.html">Agents &amp; MCP</a> ·
+        <a href="mailto:dan@drive.ski?subject=Dispatch%2003%20feedback">dan@drive.ski</a>
+      </span>
+    </footer>
+  </div>
+  <script type="module">
+    import { analytics } from '../js/analytics.js';
+    analytics.track('page_viewed', { page_kind: 'blog_post', post_slug: 'agent-first-synthesized-data' });
+  </script>
+</body>
+</html>

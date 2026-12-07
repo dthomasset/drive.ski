@@ -28,6 +28,10 @@ pattern = "drive.ski/about.html"
 zone_name = "drive.ski"
 
 [[routes]]
+pattern = "drive.ski/blog*"
+zone_name = "drive.ski"
+
+[[routes]]
 pattern = "drive.ski/_p"
 zone_name = "drive.ski"
 

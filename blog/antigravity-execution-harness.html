@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="text-scale" content="scale" />
+  <meta name="theme-color" content="#faf9f6" />
+  <meta name="description" content="Behind the scenes of the Antigravity execution harness powering drive.ski: outward research capture, cross-family adversarial critics, mechanical AST gates, progressive-disclosure skills, and self-healing verification." />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="The Antigravity Execution Harness: How One Engineer Ships Production Systems With AI Agents" />
+  <meta property="og:description" content="Why raw vibe coding breaks on real-world physics, and how a 3-phase Antigravity harness with cross-family plan critics, mechanical AST gates, and hermetic tests shipped drive.ski cleanly." />
+  <meta property="og:url" content="https://drive.ski/blog/antigravity-execution-harness.html" />
+  <link rel="canonical" href="https://drive.ski/blog/antigravity-execution-harness.html" />
+  <link rel="alternate" type="application/rss+xml" title="drive.ski Field Notes RSS" href="https://drive.ski/blog/rss.xml" />
+  <link rel="icon" type="image/svg+xml" href="../icons/icon.svg" />
+  <link rel="stylesheet" href="../styles/app.css" />
+  <link rel="stylesheet" href="../styles/blog.css" />
+  <title>The Antigravity Execution Harness | drive.ski</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    "headline": "The Antigravity Execution Harness: How One Engineer Ships Production Systems With AI Agents",
+    "datePublished": "2026-12-06T19:55:00-07:00",
+    "dateModified": "2026-12-06T19:55:00-07:00",
+    "author": { "@type": "Person", "name": "Dan Thomasset" },
+    "publisher": { "@type": "Organization", "name": "drive.ski", "url": "https://drive.ski" },
+    "mainEntityOfPage": "https://drive.ski/blog/antigravity-execution-harness.html",
+    "description": "Inside the Antigravity execution harness behind drive.ski: research-first capture, cross-family adversarial critics, mechanical AST gates, and self-healing ops."
+  }
+  </script>
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to article</a>
+  <div class="ds-blog-shell">
+    <header class="ds-blog-top">
+      <a href="./" class="ds-blog-back">&larr; Field Notes</a>
+      <nav class="ds-blog-nav" aria-label="Site">
+        <a href="../">App</a>
+        <a href="../agents.html">Agents &amp; MCP</a>
+        <a href="../about.html">About</a>
+        <a href="rss.xml">RSS</a>
+      </nav>
+    </header>
+
+    <main id="main-content" tabindex="-1">
+      <header class="ds-blog-header">
+        <div class="ds-blog-kicker">DISPATCH 04 · EXECUTION HARNESS &amp; ANTIGRAVITY</div>
+        <h1 class="ds-blog-title">The Antigravity Execution Harness: How One Engineer Ships Production Systems With AI Agents</h1>
+        <p class="ds-blog-lead">
+          Shipping a live mountain-corridor forecast engine, an offline-capable PWA, a hosted Cloudflare MCP server, a 5-layer diffusion observatory, and a four-part launch blog in a single weekend is not magic, and it is definitely not "vibe coding." It comes from wrapping Google Antigravity in a strict, repeatable engineering harness.
+        </p>
+        <div class="ds-blog-meta">
+          <span>Published 2026-12-06</span>
+          <span>·</span>
+          <span>7 min read</span>
+          <span>·</span>
+          <span>Series: Build in the Open (4 of 4)</span>
+        </div>
+      </header>
+
+      <div class="ds-blog-kpi-grid" style="margin-top: 1.4rem;">
+        <div class="ds-blog-kpi">
+          <div class="ds-blog-kpi__label">Lifecycle</div>
+          <div class="ds-blog-kpi__val">3 Phases</div>
+          <div class="ds-blog-kpi__sub">Research, Critique, Build</div>
+        </div>
+        <div class="ds-blog-kpi">
+          <div class="ds-blog-kpi__label">Critic Loop</div>
+          <div class="ds-blog-kpi__val">Cross-Family</div>
+          <div class="ds-blog-kpi__sub">Hard 2-round review cap</div>
+        </div>
+        <div class="ds-blog-kpi">
+          <div class="ds-blog-kpi__label">Module Ceiling</div>
+          <div class="ds-blog-kpi__val">&le;950 LOC</div>
+          <div class="ds-blog-kpi__sub">AST-enforced pre-commit</div>
+        </div>
+        <div class="ds-blog-kpi">
+          <div class="ds-blog-kpi__label">Real Catches</div>
+          <div class="ds-blog-kpi__val">5 Bugs</div>
+          <div class="ds-blog-kpi__sub">Blocked before deploy today</div>
+        </div>
+      </div>
+
+      <article class="ds-article" style="margin-top: 1.5rem;">
+        <p>
+          Anyone who has tried building a real-world data system with raw LLM prompts hits the same wall by Day Two. Left unchecked, an agent happily hardcodes magic constants, swallows exceptions silently, duplicates helper functions across five files, invents API flags from outdated training weights, and declares victory after running a mock that never hits real constraints.
+        </p>
+
+        <p>
+          When I use <strong>Google Antigravity</strong> to build and operate <a href="../">drive.ski</a>, I treat the model less like a solo magician and more like a high-velocity engineering team working inside an uncompromising CI harness. Every non-trivial feature moves through four interlocking mechanisms.
+        </p>
+
+        <h2>1. Phase 1: Outward Research &amp; Persistent Memory Before Code</h2>
+
+        <p>
+          The biggest source of wasted engineering tokens is building an inward-first prototype on top of stale assumptions. Our harness enforces a hard gate: before planning or touching code on any non-trivial integration, the agent queries our local markdown knowledge vault for prior art, runs an outward web research pass against current 2026 specs (Cloudflare Workers <code>request.cf</code> fields, RFC 9421 Web Bot Auth headers, Official MCP Registry schemas, Colorado Privacy Act bounds), and writes a structured 4-pillar dossier back to the vault.
+        </p>
+
+        <p>
+          That single habit compounds across sessions. Every API quirk, rejected trade-off, and legal boundary (like stripping commercial-restricted routing feeds in favor of clean-room CDOT, NWS, US Census, and offline OSRM data) becomes permanent institutional memory instead of disappearing when a chat window closes.
+        </p>
+
+        <h2>2. Phase 2: Cross-Family Adversarial Critics (Pre-Build &amp; Post-Build)</h2>
+
+        <p>
+          Models share blind spots when reviewing their own work. To break sycophancy, our harness runs an automated, state-isolated, read-only <strong>plan critic on a different model family</strong> at two checkpoints: once over the pre-build blueprint (capped at 2 rounds), and once over the frozen final diff before <code>git commit</code>.
+        </p>
+
+        <p>
+          This is not theater. On today's Agent Diffusion Observatory build alone, the cross-family critic caught five real defects before they hit production:
+        </p>
+
+        <div class="ds-table-wrap">
+          <table class="ds-table">
+            <thead>
+              <tr>
+                <th>Stage</th>
+                <th>Real Defect Caught by Critic</th>
+                <th>Fix Shipped</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Pre-Build</td>
+                <td>Positional MCP short links with <code>&amp;utm_source=mcp</code> would break on cached service workers.</td>
+                <td>Used already-supported named query params (<code>?to=...&amp;utm_source=mcp</code>) plus fixed positional parser for ChatGPT links.</td>
+              </tr>
+              <tr>
+                <td>Pre-Build</td>
+                <td>Appending server metadata could push beacon <code>props_json</code> past 2,048 B and trigger HTTP 400 drops.</td>
+                <td>Added priority-ordered <code>packProps()</code> packer guaranteeing bounded payloads.</td>
+              </tr>
+              <tr>
+                <td>Pre-Build</td>
+                <td>Reusing <code>INTERNAL_SECRET</code> raw for actor hashing risked key mixing and unkeyed fallback.</td>
+                <td>Switched to domain-separated Web Crypto HKDF-SHA256 (<code>info="drive-ski/actor_hash/v1"</code>), returning <code>null</code> if unkeyed.</td>
+              </tr>
+              <tr>
+                <td>Post-Build</td>
+                <td>Human browsers clicking <code>/api/*</code> links from <code>about.html</code> would have logged ASN and UA.</td>
+                <td>Added <code>isHumanBrowserRole()</code> redaction guard across all three edge paths plus unit test.</td>
+              </tr>
+              <tr>
+                <td>Post-Build</td>
+                <td>Falling back to <code>geo:city:family</code> buckets on pre-upgrade rows inflated repeat-actor statistics.</td>
+                <td>Gated repeat and funnel rates strictly on HMAC-hashed actors; reported legacy buckets separately.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>3. Mechanical AST Gates &amp; Progressive-Disclosure Skills</h2>
+
+        <p>
+          Polite style reminders in a system prompt get ignored under heavy context load. Mechanical static checks never forget. Before any commit lands, our diff scanner and linters enforce hard engineering invariants automatically:
+        </p>
+
+        <ul>
+          <li><strong>Structural bounds:</strong> Hard 950-line module ceiling, efferent coupling cap (<code>Ce &le; 7</code>), cognitive complexity ceiling, flat-directory module cap (<code>&lt; 9</code>), zero cross-module private imports, and zero AST Type-2 code clones. When our edge telemetry file crossed 1,058 lines today, the gate refused to pass until we extracted a clean <code>edge/agent_classifier.mjs</code> module.</li>
+          <li><strong>Zero silent failures or hardcoded snapshots:</strong> Swallowed bare exception handlers and hardcoded historical telemetry constants fail the diff gate immediately, forcing explicit data files and clean fail-soft logging.</li>
+          <li><strong>Progressive-disclosure skills (<code>SKILL.md</code>):</strong> Rather than loading 50 pages of global instructions into every session, domain playbooks (SI metric normalization, modern web accessibility guidance, cartographic QA, live traffic interrogation) stay dormant until a task actually touches that domain.</li>
+          <li><strong>Hermetic test-first verification:</strong> Every worker, MCP tool, SQLite migration, off-site poller, and LLM citation probe runs against injected mocks and temp databases with zero touches to production state, followed by live canary verification against the real edge.</li>
+        </ul>
+
+        <div class="ds-callout">
+          <div class="ds-callout__label">Hermetic Agent Evaluation</div>
+          Even our weekly Zero-to-Citation probe runs through the Antigravity CLI inside a fresh <code>0700</code> temporary working directory with zero local MCP servers, zero skills, and zero repo context (<code>tools: [search_web, finish]</code> only) so the probed models cannot accidentally peek at our local codebase.
+        </div>
+
+        <h2>4. What Stays Human</h2>
+
+        <p>
+          A good execution harness dramatically compresses the distance between an architectural insight and a verified production deploy, but it does not decide <em>what</em> is worth building or <em>who</em> it is for.
+        </p>
+
+        <p>
+          Setting the privacy line (zero cookies, zero raw IPs, 6-character fuzzy neighborhood links), deciding to publish forecast misses alongside hits, insisting on a $0/month clean-room stack that never needs surveillance ads, and choosing to build this entire agent diffusion study in the open are all human choices. Antigravity and the harness simply make it realistic for one person to hold a solo side project to the engineering standards of a disciplined team.
+        </p>
+
+        <nav class="ds-post-pager" aria-label="Post navigation">
+          <a href="agent-first-synthesized-data.html">&larr; Prev: Agent-First Synthesized Data</a>
+          <a href="./">All Field Notes &rarr;</a>
+        </nav>
+      </article>
+    </main>
+
+    <footer class="ds-blog-footer">
+      <span>drive.ski · Build in the Open</span>
+      <span>
+        <a href="rss.xml">RSS</a> ·
+        <a href="../agents.html">Agents &amp; MCP</a> ·
+        <a href="mailto:dan@drive.ski?subject=Dispatch%2004%20feedback">dan@drive.ski</a>
+      </span>
+    </footer>
+  </div>
+  <script type="module">
+    import { analytics } from '../js/analytics.js';
+    analytics.track('page_viewed', { page_kind: 'blog_post', post_slug: 'antigravity-execution-harness' });
+  </script>
+</body>
+</html>

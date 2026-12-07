@@ -413,7 +413,12 @@ export function shouldLogPassthrough(pathname, request, internalSecret = '') {
     return { log: true, isFirstPartyPwa, eventName: 'agent_api_fetch' };
   }
 
-  if (HTML_AGENT_PATHS.has(cleanPath)) {
+  const isBlogHtml =
+    cleanPath === '/blog' ||
+    cleanPath === '/blog/' ||
+    (cleanPath.startsWith('/blog/') && cleanPath.endsWith('.html'));
+
+  if (HTML_AGENT_PATHS.has(cleanPath) || isBlogHtml) {
     const ua = request.headers.get('User-Agent') || '';
     const acceptKind = classifyAcceptKind(request);
     const webBotAuth = extractWebBotAuth(request);

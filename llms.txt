@@ -50,6 +50,14 @@ Each `/api/v1/resorts/{slug}.json` file contains:
 - **Respect `has_evening_town: false`:** Day-only ski areas (`eldora`, `abasin`, `loveland`) close lifts at 4:00 PM with no evening village; never advise waiting until evening at those areas.
 - **Always advise verifying live road closures and traction laws before departing.**
 
+## Field Notes (Build-in-the-Open Blog)
+
+- Index & RSS: `https://drive.ski/blog/` and `https://drive.ski/blog/rss.xml`
+- Dispatch 01 (Launch & Day-0 MCP Diffusion Forensics): `https://drive.ski/blog/launch-day-zero.html`
+- Dispatch 02 (The $0/Month Clean-Room Stack): `https://drive.ski/blog/zero-dollar-infrastructure.html`
+- Dispatch 03 (Agent-First Synthesized Data Philosophy): `https://drive.ski/blog/agent-first-synthesized-data.html`
+- Dispatch 04 (The Antigravity Execution Harness): `https://drive.ski/blog/antigravity-execution-harness.html`
+
 ## Attribution & License
 
 - Sources: CDOT Wavetronix Radar / OpenTMS Incidents / OTIS 3-year counts; public camera computer vision & RTD/Bustang/CDOT plow telemetry; NOAA/NWS Forecasts & Active Alerts (17 U.S.C. 105 Public Domain); OpenStreetMap / OSRM road baselines (ODbL Produced Works).

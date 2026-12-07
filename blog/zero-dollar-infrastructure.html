@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="text-scale" content="scale" />
+  <meta name="theme-color" content="#faf9f6" />
+  <meta name="description" content="Complete architecture teardown of how drive.ski runs a 15-minute Colorado mountain corridor forecast engine, client-side routing PWA, hosted MCP server, and first-party analytics observatory for $0/month." />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="The $0/Month Stack: Running a Live Traffic Forecast, PWA, MCP Server, and Analytics Observatory for Free" />
+  <meta property="og:description" content="Static JSON on GitHub Pages, Cloudflare Workers + D1 Free, public-domain CDOT/NWS/Census data, precomputed 960-node OSRM routing, and outbound-only SQLite sync." />
+  <meta property="og:url" content="https://drive.ski/blog/zero-dollar-infrastructure.html" />
+  <link rel="canonical" href="https://drive.ski/blog/zero-dollar-infrastructure.html" />
+  <link rel="alternate" type="application/rss+xml" title="drive.ski Field Notes RSS" href="https://drive.ski/blog/rss.xml" />
+  <link rel="icon" type="image/svg+xml" href="../icons/icon.svg" />
+  <link rel="stylesheet" href="../styles/app.css" />
+  <link rel="stylesheet" href="../styles/blog.css" />
+  <title>The $0/Month Stack | drive.ski</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    "headline": "The $0/Month Stack: Running a Live Traffic Forecast, PWA, MCP Server, and Analytics Observatory for Free",
+    "datePublished": "2026-12-06T19:51:00-07:00",
+    "dateModified": "2026-12-06T19:51:00-07:00",
+    "author": { "@type": "Person", "name": "Dan Thomasset" },
+    "publisher": { "@type": "Organization", "name": "drive.ski", "url": "https://drive.ski" },
+    "mainEntityOfPage": "https://drive.ski/blog/zero-dollar-infrastructure.html",
+    "description": "How drive.ski serves real-time Colorado ski corridor forecasts, a zero-login PWA, Streamable HTTP MCP, and first-party diffusion analytics for $0/month."
+  }
+  </script>
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to article</a>
+  <div class="ds-blog-shell">
+    <header class="ds-blog-top">
+      <a href="./" class="ds-blog-back">&larr; Field Notes</a>
+      <nav class="ds-blog-nav" aria-label="Site">
+        <a href="../">App</a>
+        <a href="../agents.html">Agents &amp; MCP</a>
+        <a href="../about.html">About</a>
+        <a href="rss.xml">RSS</a>
+      </nav>
+    </header>
+
+    <main id="main-content" tabindex="-1">
+      <header class="ds-blog-header">
+        <div class="ds-blog-kicker">DISPATCH 02 · $0/MONTH ARCHITECTURE</div>
+        <h1 class="ds-blog-title">The $0/Month Stack: Running a Live Traffic Forecast, PWA, MCP Server, and Analytics Observatory for Free</h1>
+        <p class="ds-blog-lead">
+          Most real-time traffic and AI agent products die under recurring cloud bills before they find an audience. By pushing computation to static JSON snapshots and the browser, <a href="../">drive.ski</a> runs end-to-end for $0/month (domain registration aside) with zero paid APIs and zero inbound ports.
+        </p>
+        <div class="ds-blog-meta">
+          <span>Published 2026-12-06</span>
+          <span>·</span>
+          <span>7 min read</span>
+          <span>·</span>
+          <span>Series: Build in the Open (2 of 4)</span>
+        </div>
+      </header>
+
+      <div class="ds-blog-kpi-grid" style="margin-top: 1.4rem;">
+        <div class="ds-blog-kpi">
+          <div class="ds-blog-kpi__label">Monthly Cloud Bill</div>
+          <div class="ds-blog-kpi__val">$0</div>
+          <div class="ds-blog-kpi__sub">GitHub Pages + CF Free</div>
+        </div>
+        <div class="ds-blog-kpi">
+          <div class="ds-blog-kpi__label">Feeder Grid</div>
+          <div class="ds-blog-kpi__val">960 pts</div>
+          <div class="ds-blog-kpi__sub">Zero live routing APIs</div>
+        </div>
+        <div class="ds-blog-kpi">
+          <div class="ds-blog-kpi__label">ZIP / City Search</div>
+          <div class="ds-blog-kpi__val">21 KB</div>
+          <div class="ds-blog-kpi__sub">100% local US Census file</div>
+        </div>
+        <div class="ds-blog-kpi">
+          <div class="ds-blog-kpi__label">Day-0 D1 Usage</div>
+          <div class="ds-blog-kpi__val">&lt;0.6%</div>
+          <div class="ds-blog-kpi__sub">552 of 100k daily writes</div>
+        </div>
+      </div>
+
+      <article class="ds-article" style="margin-top: 1.5rem;">
+        <p>
+          If you build a ski traffic app the textbook SaaS way, your invoice explodes fast: Google Maps or HERE routing calls per user session, a hosted Postgres cluster, an always-on API server sized for Saturday 5:30 AM spikes, and a third-party analytics vendor. For a hyper-local Colorado utility, that fixed burn forces you into paywalls, ad tech, or shutdown.
+        </p>
+
+        <p>
+          Instead, we inverted every layer of the stack around one rule: <strong>precompute everything that is shared, push personalization into the client, and never run an origin server you have to babysit at 5 AM.</strong>
+        </p>
+
+        <h2>1. The Full $0/Month Bill of Materials</h2>
+
+        <div class="ds-table-wrap">
+          <table class="ds-table">
+            <thead>
+              <tr>
+                <th>Layer</th>
+                <th>Technology &amp; Source</th>
+                <th class="is-num">Monthly Cost</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Corridor Telemetry &amp; Weather</td>
+                <td>CDOT Wavetronix, OpenTMS, OTIS 3-yr counts, public cam CV, RTD/CDOT probes, NOAA/NWS (Public Domain)</td>
+                <td class="is-num">$0</td>
+              </tr>
+              <tr>
+                <td>Door-to-Door Routing &amp; Places</td>
+                <td>Offline OSRM/OSM 960-node grid (<code>feeders.json</code>) + US Census 2024 Gazetteer (<code>places.json</code>, 21 KB)</td>
+                <td class="is-num">$0</td>
+              </tr>
+              <tr>
+                <td>Static Web App &amp; JSON CDN</td>
+                <td>GitHub Pages updated every 15 minutes with static JSON snapshots</td>
+                <td class="is-num">$0</td>
+              </tr>
+              <tr>
+                <td>Hosted MCP &amp; Edge Telemetry</td>
+                <td>Cloudflare Workers Free (100k req/day) + Cloudflare D1 Free (100k row writes/day, 500 MB)</td>
+                <td class="is-num">$0</td>
+              </tr>
+              <tr>
+                <td>Analytics Warehouse &amp; Sync</td>
+                <td>Local Linux box pulling D1 outbound every 30 min into WAL SQLite (zero inbound ports)</td>
+                <td class="is-num">$0</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>2. Eliminating Paid Routing and Geocoding APIs</h2>
+
+        <p>
+          The single biggest hidden trap in travel apps is per-request routing and geocoding. Commercial traffic APIs both charge per call and legally prohibit archiving or feeding outputs into ML forecasts.
+        </p>
+
+        <p>
+          Colorado's geography gives us a clean structural shortcut. Almost every Front Range ski trip funnels through just <strong>six canyon mouths</strong>: I-70 Floyd Hill, US-6 Clear Creek, US-285 Hoosier Pass, CO-119 Boulder Canyon, CO-72 Coal Creek Canyon, and US-24 Ute Pass. Rather than querying a routing server on every page load, we precomputed a <strong>960-point Front Range grid</strong> offline with OpenStreetMap and OSRM (<code>api/v1/feeders.json</code>) storing the baseline drive time from every neighborhood cell to all six canyon mouths.
+        </p>
+
+        <p>
+          Every 15 minutes, our local pipeline computes mountain corridor drive times from those six canyon mouths to all ten resorts using live CDOT sensors, historical OTIS traffic curves, and NWS winter alerts, then publishes tiny static JSON files to GitHub Pages. When a skier opens <code>drive.ski</code>, their phone downloads the same static JSON as everyone else, adds their local neighborhood feeder time inside the browser, skips any closed highway, and renders a door-to-door curve in milliseconds. Even ZIP and city autocomplete runs 100% locally against a 21 KB public-domain US Census Gazetteer file with zero third-party geocoding calls.
+        </p>
+
+        <h2>3. One Pure JS Module Powering Both the PWA and Hosted MCP</h2>
+
+        <p>
+          Running a hosted remote MCP server usually means deploying a separate Node or Python backend container. Instead, our core departure math lives in a single zero-dependency ES module (<code>js/view_model.js</code>). The browser PWA imports it directly, and our single Cloudflare Worker (<code>edge/worker.mjs</code>) imports the exact same file to serve <code>POST /mcp</code> via Streamable HTTP.
+        </p>
+
+        <p>
+          When Claude, Cursor, or an MCP registry calls <code>get_ski_departure</code>, the Worker fetches our CDN-cached static JSON snapshots, runs the identical multi-gateway solver in under 10 milliseconds of edge CPU, and returns structured JSON plus an anonymous 6-character geohash short link. There is zero backend server to scale on a powder Saturday and zero drift between what the app shows and what an AI agent says.
+        </p>
+
+        <h2>4. First-Party Edge Analytics Without Vendor Tax or Ad-Blocker Loss</h2>
+
+        <p>
+          GitHub Pages provides zero access logs, and client-side JavaScript trackers are completely blind to AI crawlers, <code>curl</code> scripts, and MCP calls (while losing 25% to 40% of technical human visitors to ad blockers). Our same Cloudflare Worker solves all three surfaces in one ~105 KB bundle:
+        </p>
+
+        <ul>
+          <li><strong><code>POST /_p</code> (Human Beacons):</strong> Strictly first-party, zero cookies, zero raw IP storage, 4-character coarse metro box only, 1-click opt-out on <a href="../about.html">About &amp; Privacy</a>. Derives a coarse cloud-vs-ISP flag in memory from <code>request.cf.asn</code> so stealth datacenter browsers never pollute human KPIs.</li>
+          <li><strong><code>GET/POST /mcp</code> (MCP Telemetry):</strong> Logs tool calls, <code>clientInfo</code>, protocol version, lead time, verdicts, and domain-separated HKDF-HMAC actor hashes inside <code>ctx.waitUntil</code> so telemetry never slows down responses or fails closed if D1 hiccups.</li>
+          <li><strong>Selective Pass-Through on HTML &amp; Discovery Files:</strong> Normal human HTML loads pass straight through to GitHub Pages unbuffered with zero D1 writes. Only non-browser AI fetchers (<code>ChatGPT-User</code>, <code>PerplexityBot</code>, <code>Claude-User</code>), social unfurlers (<code>Slackbot</code>, <code>WhatsApp</code>, <code>iMessage</code>), and discovery files (<code>/robots.txt</code>, <code>/llms.txt</code>, <code>/SKILL.md</code>, <code>/.well-known/*</code>) trigger a fail-open D1 write.</li>
+        </ul>
+
+        <div class="ds-callout">
+          <div class="ds-callout__label">Free-Tier Math &amp; Kill-Switch</div>
+          Cloudflare Workers Free allows 100,000 requests/day and D1 Free allows 100,000 row writes/day. Our entire Day-0 global launch swarm used 552 D1 writes (under 0.6% of the daily limit). A single <code>LOG_PASSTHROUGH=0</code> environment flag kills pass-through logging in seconds if a scraper storm ever hits.
+        </div>
+
+        <h2>5. Outbound-Only Warehouse Sync (Zero Open Home Ports)</h2>
+
+        <p>
+          Every 30 minutes, a local systemd timer pulls new rows outbound from Cloudflare D1 over HTTPS using monotonic <code>seq_id</code> keyset pagination into a local WAL-mode SQLite warehouse, then prunes expired D1 rows so the edge database never fills up. Locally, SQL joins real skier checks and agent tool calls directly against our CDOT radar postmortems to compute demand-weighted forecast error, and a daily timer snapshots off-site MCP registries plus GitHub's 14-day traffic API before GitHub erases it.
+        </p>
+
+        <p>
+          No open home firewall ports, no reverse tunnels, no paid SaaS dashboards, and a clean-room legal footprint that can run 365 days a year without pressure to monetize through tracking. Next up in Dispatch 03: the philosophy behind why we built this agent-first from day one.
+        </p>
+
+        <nav class="ds-post-pager" aria-label="Post navigation">
+          <a href="launch-day-zero.html">&larr; Prev: Day Zero Launch</a>
+          <a href="agent-first-synthesized-data.html">Next: Agent-First Synthesized Data &rarr;</a>
+        </nav>
+      </article>
+    </main>
+
+    <footer class="ds-blog-footer">
+      <span>drive.ski · Build in the Open</span>
+      <span>
+        <a href="rss.xml">RSS</a> ·
+        <a href="../agents.html">Agents &amp; MCP</a> ·
+        <a href="mailto:dan@drive.ski?subject=Dispatch%2002%20feedback">dan@drive.ski</a>
+      </span>
+    </footer>
+  </div>
+  <script type="module">
+    import { analytics } from '../js/analytics.js';
+    analytics.track('page_viewed', { page_kind: 'blog_post', post_slug: 'zero-dollar-infrastructure' });
+  </script>
+</body>
+</html>
