@@ -47,9 +47,11 @@ const I70_LANDMARKS = [
 
 const PUBLIC_SOURCE_LABELS = {
   live_cam_cv: 'Cam CV',
+  still_cam_cv: 'Pass Cam',
   transit_probe: 'Transit',
   plow_probe: 'Plow',
   cdot_radar: 'Radar',
+  inferred: 'Inferred',
 };
 
 function pickMidLandmark(minMp, maxMp, dir) {
@@ -396,6 +398,28 @@ function synthesizeUnmeasuredMessage(liveRoute, resort, activePt, fallbackLiveDi
   return parts.join(' · ');
 }
 
+function filterDisplayStations(stations) {
+  return Array.isArray(stations) ? stations.filter((s) => !s?.outlier) : [];
+}
+
+function inferStillConditionStatus(stillConds) {
+  let worst = 'UNMEASURED';
+  for (const sc of stillConds) {
+    const reasons = Array.isArray(sc?.reasons) ? sc.reasons : [];
+    if (reasons.includes('stopped_queue')) return 'STOPPED';
+    if (reasons.includes('dense_queue') || reasons.includes('snow_packed')) worst = 'SLOW';
+  }
+  return worst;
+}
+
+function formatStillConditionText(sc) {
+  const reasons = Array.isArray(sc?.reasons) ? sc.reasons : [];
+  if (reasons.includes('stopped_queue')) return 'Stopped queue visible';
+  if (reasons.includes('dense_queue')) return 'Dense slow traffic';
+  if (reasons.includes('snow_packed')) return 'Snow-packed road';
+  return 'Pass camera advisory';
+}
+
 function buildStandaloneRouteSegments(liveRoute, routeKey, resort, dir, fallbackLiveDir, activePt) {
   const meta = ROUTE_DISPLAY_META[routeKey];
   if (!meta) return null;
@@ -405,8 +429,15 @@ function buildStandaloneRouteSegments(liveRoute, routeKey, resort, dir, fallback
     const fromLbl = liveRoute.from_label || meta.fromLabel;
     const toLbl = liveRoute.to_label || meta.toLabel;
     const midLbl = liveRoute.mid_label ?? meta.midLabel;
-    const stations = Array.isArray(liveRoute.stations) ? liveRoute.stations : [];
+    const stations = filterDisplayStations(liveRoute.stations);
     const routeStatus = liveRoute.has_closure ? 'CLOSED' : normalizeStatus(liveRoute.status);
+    const tiers = Array.isArray(liveRoute.source_tiers) ? liveRoute.source_tiers : [];
+    const plowOnlyFlowing = (
+      routeStatus === 'FLOWING'
+      && tiers.includes('plow_probe')
+      && tiers.every((t) => t === 'plow_probe' || t === 'still_cam_cv' || t === 'inferred')
+      && Number.isFinite(liveRoute.inferred_mph)
+    );
 
     let ribbon;
     if (stations.length > 0) {
@@ -417,8 +448,8 @@ function buildStandaloneRouteSegments(liveRoute, routeKey, resort, dir, fallback
         lenMi: segLen,
         label: s.label,
         mp: s.mp,
-        meanMph: Number.isFinite(s.mph) ? Math.round(s.mph) : null,
-        minMph: Number.isFinite(s.mph) ? Math.round(s.mph) : null,
+        meanMph: plowOnlyFlowing ? Math.round(liveRoute.inferred_mph) : (Number.isFinite(s.mph) ? Math.round(s.mph) : null),
+        minMph: plowOnlyFlowing ? Math.round(liveRoute.inferred_mph) : (Number.isFinite(s.mph) ? Math.round(s.mph) : null),
       }));
     } else {
       ribbon = [{
@@ -440,7 +471,14 @@ function buildStandaloneRouteSegments(liveRoute, routeKey, resort, dir, fallback
       .sort((a, b) => (a.mph ?? 99) - (b.mph ?? 99));
     const flow = stations.filter((s) => normalizeStatus(s.status) === 'FLOWING');
 
-    if (bad.length > 0 || slow.length > 0) {
+    if (plowOnlyFlowing) {
+      highlights.push({
+        label: routeLabel,
+        mpRange: dir === 'wb' ? `${fromLbl} → ${toLbl}` : `${toLbl} → ${fromLbl}`,
+        status: 'FLOWING',
+        speedText: `~${Math.round(liveRoute.inferred_mph)} mph est. flowing`,
+      });
+    } else if (bad.length > 0 || slow.length > 0) {
       if (bad.length > 0) {
         const s = bad[0];
         const st = normalizeStatus(s.status);
@@ -499,6 +537,55 @@ function buildStandaloneRouteSegments(liveRoute, routeKey, resort, dir, fallback
       midLabel: midLbl,
       rightLabel: dir === 'wb' ? toLbl : fromLbl,
       ribbon,
+      highlights,
+      tractionOverlays: [],
+      tractionLabel: null,
+    };
+  }
+
+  const stillConds = Array.isArray(liveRoute?.still_conditions) ? liveRoute.still_conditions : [];
+  if (liveRoute && (stillConds.length > 0 || Number.isFinite(liveRoute.inferred_mph))) {
+    const routeLabel = liveRoute.label || meta.label;
+    const fromLbl = liveRoute.from_label || meta.fromLabel;
+    const toLbl = liveRoute.to_label || meta.toLabel;
+    const midLbl = liveRoute.mid_label ?? meta.midLabel;
+    const rawSt = normalizeStatus(liveRoute.status);
+    const routeStatus = rawSt !== 'NO_DATA'
+      ? rawSt
+      : (stillConds.length > 0
+        ? inferStillConditionStatus(stillConds)
+        : (Number.isFinite(liveRoute.inferred_mph) ? 'FLOWING' : 'UNMEASURED'));
+    const estMph = Number.isFinite(liveRoute.inferred_mph) ? Math.round(liveRoute.inferred_mph) : null;
+    const highlights = [];
+    if (stillConds.length > 0) {
+      const sc = stillConds[0];
+      highlights.push({
+        label: sc.label || routeLabel,
+        mpRange: Number.isFinite(sc.mp) ? `MP ${Math.round(sc.mp)}` : '',
+        status: routeStatus,
+        speedText: formatStillConditionText(sc),
+      });
+    } else {
+      const stateWord = routeStatus === 'STOPPED' ? 'standstill' : (routeStatus === 'SLOW' ? 'slow' : 'flowing');
+      highlights.push({
+        label: routeLabel,
+        mpRange: dir === 'wb' ? `${fromLbl} → ${toLbl}` : `${toLbl} → ${fromLbl}`,
+        status: routeStatus,
+        speedText: estMph !== null ? `~${estMph} mph est. ${stateWord}` : formatRouteSpeedText(routeStatus, null, null),
+      });
+    }
+    const destName = resort?.short || toLbl;
+    return {
+      unmeasured: false,
+      corridorId: meta.corridorId,
+      routeKey,
+      title: dir === 'wb' ? `Live ${routeLabel} to ${destName}` : `Live ${routeLabel} from ${destName}`,
+      dirLabel: dir === 'wb' ? 'Westbound' : 'Eastbound',
+      freshLabel: formatLiveSourceFreshLabel(liveRoute, fallbackLiveDir?.freshness_s),
+      leftLabel: dir === 'wb' ? fromLbl : toLbl,
+      midLabel: midLbl,
+      rightLabel: dir === 'wb' ? toLbl : fromLbl,
+      ribbon: [{ status: routeStatus, lenMi: 10, label: routeLabel, meanMph: estMph, minMph: estMph }],
       highlights,
       tractionOverlays: [],
       tractionLabel: null,
@@ -574,7 +661,7 @@ function buildUs6PlusI70Segments(liveDir, resort, dir, liveUs6, activePt) {
   let us6Highlight;
   if (us6Measured) {
     const us6Status = liveUs6.has_closure ? 'CLOSED' : normalizeStatus(liveUs6.status);
-    const stations = Array.isArray(liveUs6.stations) ? liveUs6.stations : [];
+    const stations = filterDisplayStations(liveUs6.stations);
     const perLen = stations.length > 0 ? Number((US6_CLEAR_CREEK_LEN_MI / stations.length).toFixed(2)) : US6_CLEAR_CREEK_LEN_MI;
     const anyClosed = stations.some((s) => normalizeStatus(s.status) === 'CLOSED');
     us6Ribbon = stations.length > 0
