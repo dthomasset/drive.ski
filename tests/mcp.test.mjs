@@ -472,16 +472,21 @@ test('stdio MCP server handles 2025-06-18 negotiation, tools/list, and all 5 too
     const byId = Object.fromEntries(lines.map((r) => [r.id, r]));
 
     assert.equal(byId[1].result.serverInfo.name, 'drive-ski');
-    assert.equal(byId[1].result.serverInfo.version, '2.1.0');
+    assert.equal(byId[1].result.serverInfo.version, '2.2.0');
     assert.equal(byId[1].result.protocolVersion, '2025-06-18');
+    assert.equal(typeof byId[1].result.instructions, 'string');
+    assert.ok(byId[1].result.instructions.length > 50);
+    assert.deepEqual(byId[1].result.capabilities, { tools: {}, resources: {}, prompts: {} });
     assert.equal(byId[2].result.tools.length, 5);
     for (const tool of byId[2].result.tools) {
+      assert.equal(typeof tool.title, 'string');
       assert.equal(typeof tool.annotations?.title, 'string');
       assert.ok(tool.annotations.title.length > 0);
       assert.equal(tool.annotations.readOnlyHint, true);
       assert.equal(tool.annotations.destructiveHint, false);
       assert.equal(tool.annotations.idempotentHint, true);
       assert.equal(tool.annotations.openWorldHint, true);
+      assert.ok(Array.isArray(tool.inputSchema?.examples) && tool.inputSchema.examples.length > 0, `${tool.name} missing examples`);
       assert.equal(tool.outputSchema?.type, 'object', `${tool.name} missing outputSchema`);
     }
     // Resort input keeps string (NO enum) so aliases never fail pre-flight; unverified surfaces stripped
@@ -564,7 +569,7 @@ test('Cloudflare Worker Streamable HTTP MCP endpoint handles GET, OPTIONS, MCP-P
     assert.equal(initLegacy.headers.get('MCP-Protocol-Version'), '2025-03-26');
     assert.equal((await initLegacy.json()).result.protocolVersion, '2025-03-26');
 
-    // Unsupported version defaults to 2025-06-18
+    // Unsupported version defaults to 2025-11-25
     const initUnknown = await worker.fetch(
       new Request('https://mcp.drive.ski/mcp', {
         method: 'POST',
@@ -573,8 +578,20 @@ test('Cloudflare Worker Streamable HTTP MCP endpoint handles GET, OPTIONS, MCP-P
       }),
       env,
     );
-    assert.equal(initUnknown.headers.get('MCP-Protocol-Version'), '2025-06-18');
-    assert.equal((await initUnknown.json()).result.protocolVersion, '2025-06-18');
+    assert.equal(initUnknown.headers.get('MCP-Protocol-Version'), '2025-11-25');
+    assert.equal((await initUnknown.json()).result.protocolVersion, '2025-11-25');
+
+    // Negotiating 2025-11-25 echoes 2025-11-25
+    const initLatest = await worker.fetch(
+      new Request('https://mcp.drive.ski/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'initialize', params: { protocolVersion: '2025-11-25' } }),
+      }),
+      env,
+    );
+    assert.equal(initLatest.headers.get('MCP-Protocol-Version'), '2025-11-25');
+    assert.equal((await initLatest.json()).result.protocolVersion, '2025-11-25');
 
     const postRes = await worker.fetch(
       new Request('https://mcp.drive.ski/mcp', {
@@ -603,23 +620,50 @@ test('Cloudflare Worker Streamable HTTP MCP endpoint handles GET, OPTIONS, MCP-P
   }
 });
 
-test('Official MCP Registry server.json and .well-known/mcp-registry-auth satisfy schema invariants', () => {
+test('Official MCP Registry server.json, discovery manifests, license, security policy, and .well-known/mcp-registry-auth satisfy schema invariants', () => {
   const serverJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'server.json'), 'utf8'));
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'mcp', 'package.json'), 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'mcp', 'manifest.json'), 'utf8'));
   const authProof = fs.readFileSync(path.join(ROOT, '.well-known', 'mcp-registry-auth'), 'utf8').trim();
+  const glamaRoot = JSON.parse(fs.readFileSync(path.join(ROOT, 'glama.json'), 'utf8'));
+  const glamaWk = JSON.parse(fs.readFileSync(path.join(ROOT, '.well-known', 'glama.json'), 'utf8'));
+  const serverCard = JSON.parse(fs.readFileSync(path.join(ROOT, '.well-known', 'mcp', 'server-card.json'), 'utf8'));
+  const mcpWk = JSON.parse(fs.readFileSync(path.join(ROOT, '.well-known', 'mcp.json'), 'utf8'));
+  const aiCatalog = JSON.parse(fs.readFileSync(path.join(ROOT, '.well-known', 'ai-catalog.json'), 'utf8'));
+  const apiCatalog = JSON.parse(fs.readFileSync(path.join(ROOT, '.well-known', 'api-catalog'), 'utf8'));
+  const securityTxt = fs.readFileSync(path.join(ROOT, '.well-known', 'security.txt'), 'utf8');
+  const licenseTxt = fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8');
+  const securityMd = fs.readFileSync(path.join(ROOT, 'SECURITY.md'), 'utf8');
 
   assert.equal(serverJson.$schema, 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json');
   assert.equal(serverJson.name, 'ski.drive/drive-ski');
   assert.equal(pkgJson.mcpName, serverJson.name);
   assert.equal(serverJson.version, manifest.serverInfo.version);
   assert.equal(pkgJson.version, manifest.serverInfo.version);
-  assert.equal(serverJson.version, '2.1.0');
+  assert.equal(serverJson.version, '2.2.0');
   assert.ok(serverJson.title.length > 0 && serverJson.title.length <= 100);
   assert.ok(serverJson.description.length > 0 && serverJson.description.length <= 100);
   assert.equal(serverJson.websiteUrl, 'https://drive.ski');
+  assert.deepEqual(serverJson.repository, {
+    url: 'https://github.com/dthomasset/drive.ski',
+    source: 'github',
+    id: '1485291165',
+  });
   assert.deepEqual(serverJson.remotes, [{ type: 'streamable-http', url: 'https://drive.ski/mcp' }]);
   assert.match(authProof, /^v=MCPv1; k=ed25519; p=[A-Za-z0-9+/=]{43,44}$/);
+  assert.deepEqual(glamaRoot, glamaWk);
+  assert.ok(glamaRoot.maintainers.includes('dthomasset'));
+  assert.equal(serverCard.version, '2.2.0');
+  assert.equal(serverCard.protocolVersion, '2025-11-25');
+  assert.equal(serverCard.transport.url, 'https://drive.ski/mcp');
+  assert.equal(serverCard.tools.length, 5);
+  assert.equal(mcpWk.endpoint, 'https://drive.ski/mcp');
+  assert.ok(Array.isArray(aiCatalog.entries) && aiCatalog.entries.length >= 4);
+  assert.ok(Array.isArray(apiCatalog.linkset) && apiCatalog.linkset.length >= 2);
+  assert.match(securityTxt, /Contact:/);
+  assert.match(securityTxt, /Expires:/);
+  assert.match(licenseTxt, /MIT License/);
+  assert.match(securityMd, /Security Policy/);
 });
 
 test('get_ski_departure supports arrive_by (typical vs conservative upper range) and strict zero-silent fallbacks', async () => {
@@ -921,10 +965,46 @@ test('get_accuracy_receipts enforces summary (<= 5 KB) vs full mode, including a
 test('MCP protocol handler returns clean JSON-RPC 2.0 errors, strict parameter validation errors without structuredContent, and resilient input parsing', async () => {
   const { server, baseUrl } = await makeFixtureServer();
   try {
-    // 1. Prompts/resources list endpoints return clean empty lists
-    assert.deepEqual(await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'prompts/list' }, { baseUrl }), { jsonrpc: '2.0', id: 1, result: { prompts: [] } });
-    assert.deepEqual(await handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'resources/list' }, { baseUrl }), { jsonrpc: '2.0', id: 2, result: { resources: [] } });
-    assert.deepEqual(await handleMcpRequest({ jsonrpc: '2.0', id: 3, method: 'resources/templates/list' }, { baseUrl }), { jsonrpc: '2.0', id: 3, result: { resourceTemplates: [] } });
+    // 1. Prompts/resources list, read, and get endpoints return documented read-only contracts
+    const promptsReply = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'prompts/list' }, { baseUrl });
+    assert.equal(promptsReply.result.prompts.length, 2);
+    for (const p of promptsReply.result.prompts) {
+      assert.ok(typeof p.description === 'string' && p.description.length > 10);
+    }
+    const promptGetReply = await handleMcpRequest(
+      { jsonrpc: '2.0', id: 101, method: 'prompts/get', params: { name: 'plan_ski_departure', arguments: { resort: 'breck', origin: 'Denver' } } },
+      { baseUrl },
+    );
+    assert.equal(promptGetReply.result.messages.length, 1);
+    assert.match(promptGetReply.result.messages[0].content.text, /get_ski_departure/);
+    const badPrompt = await handleMcpRequest(
+      { jsonrpc: '2.0', id: 102, method: 'prompts/get', params: { name: 'plan_ski_departure', arguments: {} } },
+      { baseUrl },
+    );
+    assert.equal(badPrompt.error.code, -32602);
+
+    const resourcesReply = await handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'resources/list' }, { baseUrl });
+    assert.equal(resourcesReply.result.resources.length, 4);
+    for (const r of resourcesReply.result.resources) {
+      assert.ok(typeof r.description === 'string' && r.description.length > 10);
+    }
+    const templatesReply = await handleMcpRequest({ jsonrpc: '2.0', id: 3, method: 'resources/templates/list' }, { baseUrl });
+    assert.equal(templatesReply.result.resourceTemplates.length, 1);
+    assert.equal(templatesReply.result.resourceTemplates[0].uriTemplate, 'drive://resorts/{slug}');
+
+    const readRes = await handleMcpRequest({ jsonrpc: '2.0', id: 301, method: 'resources/read', params: { uri: 'drive://resorts' } }, { baseUrl });
+    assert.equal(readRes.result.contents[0].uri, 'drive://resorts');
+    assert.equal(readRes.result.contents[0].mimeType, 'application/json');
+    assert.ok(Array.isArray(JSON.parse(readRes.result.contents[0].text).resorts));
+
+    const readTemplateRes = await handleMcpRequest({ jsonrpc: '2.0', id: 302, method: 'resources/read', params: { uri: 'drive://resorts/breck' } }, { baseUrl });
+    assert.equal(readTemplateRes.result.contents[0].uri, 'drive://resorts/breck');
+    assert.equal(JSON.parse(readTemplateRes.result.contents[0].text).resort.slug, 'breck');
+
+    const badReadRes = await handleMcpRequest({ jsonrpc: '2.0', id: 303, method: 'resources/read', params: { uri: 'drive://resorts/../../etc/passwd' } }, { baseUrl });
+    assert.equal(badReadRes.error.code, -32602);
+    const badPctRes = await handleMcpRequest({ jsonrpc: '2.0', id: 304, method: 'resources/read', params: { uri: 'drive://resorts/%E0' } }, { baseUrl });
+    assert.equal(badPctRes.error.code, -32602);
 
     // 2. Genuine unknown methods return JSON-RPC -32601
     const unknownMethod = await handleMcpRequest({ jsonrpc: '2.0', id: 4, method: 'server/discover' }, { baseUrl });

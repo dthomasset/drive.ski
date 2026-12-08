@@ -9,6 +9,8 @@ import { protocolHeadersForPost, readBoundedText } from './http.mjs';
 import {
   MAX_MCP_BATCH,
   MAX_MCP_BYTES,
+  MCP_PROTOCOL_VERSION,
+  RESOURCE_DEFINITIONS,
   SERVER_INFO,
   TOOL_DEFINITIONS,
   handleMcpRequest,
@@ -37,9 +39,12 @@ export default {
       return new Response(
         JSON.stringify({
           server: SERVER_INFO,
+          protocolVersion: MCP_PROTOCOL_VERSION,
           transport: 'streamable-http',
           endpoint: '/mcp',
           tools: TOOL_DEFINITIONS.map((t) => t.name),
+          resources: RESOURCE_DEFINITIONS.map((r) => r.uri),
+          serverCard: 'https://drive.ski/.well-known/mcp/server-card.json',
           docs: 'https://drive.ski/agents.html',
         }, null, 2),
         {

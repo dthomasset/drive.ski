@@ -2,7 +2,7 @@
   "name": "Drive.Ski Colorado Mountain Corridor Data Feed",
   "description": "Zero-auth, structured Colorado ski corridor telemetry, ski-day departure windows, arrive-by timing, multi-resort pass comparisons, county-filtered NWS winter alerts, and self-graded CDOT radar accuracy receipts.",
   "url": "https://drive.ski",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "documentationUrl": "https://drive.ski/llms.txt",
   "capabilities": {
     "streaming": false,
@@ -50,6 +50,9 @@
     "skill_md": "https://drive.ski/SKILL.md",
     "openapi": "https://drive.ski/openapi.json",
     "mcp_streamable_http": "https://drive.ski/mcp",
+    "mcp_server_card": "https://drive.ski/.well-known/mcp/server-card.json",
+    "mcp_json": "https://drive.ski/.well-known/mcp.json",
+    "ai_catalog": "https://drive.ski/.well-known/ai-catalog.json",
     "agents_guide": "https://drive.ski/agents.html"
   }
 }

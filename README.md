@@ -8,17 +8,27 @@ One clear departure time for Colorado ski resorts and going home, backed by zero
 
 ## Drop-In Agent Discovery & Contracts
 
+* **Hosted Remote MCP (Streamable HTTP, zero auth):** `https://drive.ski/mcp`
+* **MCP Server Card:** `https://drive.ski/.well-known/mcp/server-card.json`
+* **Official Registry Manifest:** `https://drive.ski/server.json` (`ski.drive/drive-ski`)
 * **Installable Agent Skill:** `https://drive.ski/SKILL.md`
 * **LLM Handbook:** `https://drive.ski/llms.txt`
 * **OpenAPI 3.1.0 Schema:** `https://drive.ski/openapi.json`
 * **A2A Agent Card:** `https://drive.ski/.well-known/agent-card.json`
+* **AI Catalog & API Catalog:** `https://drive.ski/.well-known/ai-catalog.json` and `https://drive.ski/.well-known/api-catalog`
 
 ## Zero-Dependency MCP Server (`mcp/`)
 
-Requires Node 18+ with zero external npm dependencies. Exposes `get_ski_departure`, `get_corridor_status`, `list_resorts`, and `get_accuracy_receipts` using the exact same per-location OSRM + multi-gateway solver as the web app:
+Requires Node 18+ with zero external npm dependencies. Exposes 5 read-only tools (`get_ski_departure`, `compare_resorts`, `get_corridor_status`, `list_resorts`, `get_accuracy_receipts`), 4 live `drive://*` resources, and 2 planning prompts using the exact same per-location OSRM + multi-gateway solver as the web app:
 
+* **Hosted Remote MCP (recommended):** `https://drive.ski/mcp` (Streamable HTTP, MCP `2025-11-25`, zero auth)
 * **Local Stdio MCP (Claude Desktop, Cursor, Antigravity, Claude Code):** `node mcp/server.mjs`
-* **Remote Streamable HTTP MCP (Cloudflare Workers):** `cd mcp && wrangler deploy` (`mcp/worker.mjs`)
+* **Self-Hosted Worker:** `cd mcp && wrangler deploy` (`mcp/worker.mjs`)
+
+## License & Security
+
+* **Code License:** [MIT](LICENSE)
+* **Security Policy:** [SECURITY.md](SECURITY.md) (`/.well-known/security.txt`)
 
 ## Public JSON Feeds (Updated Every 15 Minutes)
 

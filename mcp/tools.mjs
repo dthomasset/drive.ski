@@ -1,5 +1,5 @@
 /**
- * drive.ski - Pure Zero-Dependency MCP Tool Core (v2.1 / Protocol 2025-06-18)
+ * drive.ski - Pure Zero-Dependency MCP Tool Core (v2.2 / Protocol 2025-11-25)
  *
  * Shared by both local stdio MCP (mcp/server.mjs) and remote Streamable HTTP
  * Cloudflare Worker MCP (mcp/worker.mjs & edge/worker.mjs). Reuses
@@ -53,10 +53,21 @@ export const SUPPORTED_PROTOCOL_VERSIONS = new Set(
     : [manifest.protocolVersion],
 );
 export const SERVER_INFO = manifest.serverInfo;
+export const SERVER_INSTRUCTIONS = typeof manifest.instructions === 'string' ? manifest.instructions : '';
 export const TOOL_DEFINITIONS = manifest.tools;
+export const RESOURCE_DEFINITIONS = Array.isArray(manifest.resources) ? manifest.resources : [];
+export const RESOURCE_TEMPLATE_DEFINITIONS = Array.isArray(manifest.resourceTemplates) ? manifest.resourceTemplates : [];
+export const PROMPT_DEFINITIONS = Array.isArray(manifest.prompts) ? manifest.prompts : [];
 export const KNOWN_TOOL_NAMES = new Set(TOOL_DEFINITIONS.map((t) => t.name));
 export const MAX_MCP_BYTES = 64 * 1024;
 export const MAX_MCP_BATCH = 10;
+
+const STATIC_RESOURCE_FEED_MAP = {
+  'drive://resorts': 'api/v1/index.json',
+  'drive://corridor/live': 'api/v1/corridor.json',
+  'drive://compare/today': 'api/v1/compare.json',
+  'drive://receipts': 'api/v1/receipts.json',
+};
 
 export function negotiateProtocolVersion(requested) {
   if (typeof requested === 'string') {
@@ -411,6 +422,95 @@ export async function executeTool(
   throw new Error(`Unknown tool: ${name}`);
 }
 
+function rpcInvalidParams(message) {
+  const err = new Error(message);
+  err.rpcCode = -32602;
+  return err;
+}
+
+function optTrimmedStr(args, key) {
+  return typeof args[key] === 'string' ? args[key].trim() : '';
+}
+
+async function readMcpResource(uri, { baseUrl = 'https://drive.ski', fetchImpl = fetch, timeoutMs = DEFAULT_UPSTREAM_TIMEOUT_MS } = {}) {
+  const cleanUri = typeof uri === 'string' ? uri.trim() : '';
+  if (!cleanUri) throw rpcInvalidParams('Invalid params: missing resource uri');
+  let relPath = STATIC_RESOURCE_FEED_MAP[cleanUri] || null;
+  if (!relPath && cleanUri.startsWith('drive://resorts/')) {
+    let rawSlug;
+    try {
+      rawSlug = decodeURIComponent(cleanUri.slice('drive://resorts/'.length)).trim();
+    } catch {
+      throw rpcInvalidParams(`Malformed resource URI: ${cleanUri}`);
+    }
+    const slug = resolveMcpResortSlug(rawSlug);
+    if (slug) relPath = `api/v1/resorts/${slug}.json`;
+  }
+  if (!relPath) throw rpcInvalidParams(`Unknown resource URI: ${cleanUri}`);
+  const data = await fetchJson(baseUrl, relPath, fetchImpl, { timeoutMs, cacheTtlS: 120 });
+  return {
+    contents: [
+      {
+        uri: cleanUri,
+        mimeType: 'application/json',
+        text: JSON.stringify(data),
+      },
+    ],
+  };
+}
+
+function getMcpPrompt(name, rawArgs = {}) {
+  const cleanName = typeof name === 'string' ? name.trim() : '';
+  const args = isPlainObject(rawArgs) ? rawArgs : {};
+  if (!cleanName) throw rpcInvalidParams('Invalid params: missing prompt name');
+  if (cleanName === 'plan_ski_departure') {
+    const rawResort = optTrimmedStr(args, 'resort');
+    if (!rawResort) throw rpcInvalidParams('Invalid params: plan_ski_departure requires resort');
+    const resort = resolveMcpResortSlug(rawResort) || rawResort;
+    const origin = optTrimmedStr(args, 'origin') || 'Denver';
+    const arriveBy = optTrimmedStr(args, 'arrive_by');
+    const date = optTrimmedStr(args, 'date');
+    const extras = [
+      arriveBy ? `, arrive_by=${JSON.stringify(arriveBy)}` : '',
+      date ? `, date=${JSON.stringify(date)}` : '',
+    ].join('');
+    return {
+      description: 'Plan a Colorado ski departure window using Drive.Ski CDOT radar telemetry.',
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: `Call get_ski_departure(resort=${JSON.stringify(resort)}, origin=${JSON.stringify(origin)}${extras}) and summarize the best departure window, travel-time range, recommended route, active traction/chain laws or closures, and the drive.ski short_url.`,
+          },
+        },
+      ],
+    };
+  }
+  if (cleanName === 'pick_fastest_resort') {
+    const origin = optTrimmedStr(args, 'origin') || 'Denver';
+    const pass = optTrimmedStr(args, 'pass');
+    const date = optTrimmedStr(args, 'date');
+    const extras = [
+      pass ? `, pass=${JSON.stringify(pass)}` : '',
+      date ? `, date=${JSON.stringify(date)}` : '',
+    ].join('');
+    return {
+      description: 'Compare Colorado ski resorts by drive time, delay, and pass access.',
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: `Call compare_resorts(origin=${JSON.stringify(origin)}${extras}) and rank the top Colorado ski resorts by drive time, delay, corridor status, and confidence, including each resort's drive.ski short_url.`,
+          },
+        },
+      ],
+    };
+  }
+  throw rpcInvalidParams(`Unknown prompt: ${cleanName}`);
+}
+
 /**
  * Pure JSON-RPC 2.0 MCP message dispatcher (used by stdio & HTTP transports).
  */
@@ -446,21 +546,42 @@ export async function handleMcpRequest(msg, opts = {}) {
 
   try {
     if (method === 'initialize') {
-      return {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          protocolVersion: negotiateProtocolVersion(params.protocolVersion),
-          capabilities: { tools: {} },
-          serverInfo: SERVER_INFO,
-        },
+      const initResult = {
+        protocolVersion: negotiateProtocolVersion(params.protocolVersion),
+        capabilities: { tools: {}, resources: {}, prompts: {} },
+        serverInfo: SERVER_INFO,
       };
+      if (SERVER_INSTRUCTIONS) initResult.instructions = SERVER_INSTRUCTIONS;
+      return { jsonrpc: '2.0', id, result: initResult };
     }
     if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
     if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: TOOL_DEFINITIONS } };
-    if (method === 'prompts/list') return { jsonrpc: '2.0', id, result: { prompts: [] } };
-    if (method === 'resources/list') return { jsonrpc: '2.0', id, result: { resources: [] } };
-    if (method === 'resources/templates/list') return { jsonrpc: '2.0', id, result: { resourceTemplates: [] } };
+    if (method === 'prompts/list') return { jsonrpc: '2.0', id, result: { prompts: PROMPT_DEFINITIONS } };
+    if (method === 'prompts/get') {
+      if (params.arguments !== undefined && params.arguments !== null && !isPlainObject(params.arguments)) {
+        return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Invalid params: arguments must be an object' } };
+      }
+      try {
+        return { jsonrpc: '2.0', id, result: getMcpPrompt(params.name, params.arguments || {}) };
+      } catch (err) {
+        return { jsonrpc: '2.0', id, error: { code: err?.rpcCode || -32602, message: String(err?.message || err) } };
+      }
+    }
+    if (method === 'resources/list') return { jsonrpc: '2.0', id, result: { resources: RESOURCE_DEFINITIONS } };
+    if (method === 'resources/templates/list') {
+      return { jsonrpc: '2.0', id, result: { resourceTemplates: RESOURCE_TEMPLATE_DEFINITIONS } };
+    }
+    if (method === 'resources/read') {
+      try {
+        const result = await readMcpResource(params.uri, opts);
+        return { jsonrpc: '2.0', id, result };
+      } catch (err) {
+        if (err?.rpcCode) {
+          return { jsonrpc: '2.0', id, error: { code: err.rpcCode, message: String(err.message) } };
+        }
+        return { jsonrpc: '2.0', id, error: { code: -32603, message: String(err?.message || err) } };
+      }
+    }
     if (method === 'tools/call') {
       const toolName = typeof params.name === 'string' ? params.name.trim() : '';
       if (!toolName) {

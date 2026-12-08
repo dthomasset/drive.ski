@@ -1,10 +1,18 @@
 {
   "name": "drive-ski-mcp",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "mcpName": "ski.drive/drive-ski",
-  "description": "Zero-auth MCP server for Drive.Ski: when to leave for 9 Colorado ski resorts and head home.",
+  "description": "Zero-auth MCP server for Drive.Ski: Colorado ski departure timing, live I-70/US-40/US-285 CDOT radar, and chain laws.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dthomasset/drive.ski.git",
+    "directory": "mcp"
+  },
+  "bugs": {
+    "url": "https://github.com/dthomasset/drive.ski/issues"
+  },
   "bin": {
     "drive-ski-mcp": "./server.mjs"
   },
@@ -20,6 +28,8 @@
     "skiing",
     "breckenridge",
     "vail",
+    "winter-park",
+    "copper-mountain",
     "i70",
     "traffic",
     "cdot",
