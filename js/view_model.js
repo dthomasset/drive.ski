@@ -7,6 +7,7 @@
  * 6-character geohash and departure hour. Zero proprietary physics in client JS.
  */
 
+import { parseFeedNowMin, resolveObservedActual } from './core/observed_actuals.js';
 import { decodeGeohash, encodeGeohash, haversineKm, isInColoradoGeohash } from './geohash.js';
 import {
   STORM_SPREAD_THRESHOLD_S,
@@ -315,6 +316,7 @@ export function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta, loca
   const gwIds = Object.keys(dirRoutes);
   if (gwIds.length === 0) return null;
 
+  const feedNowMin = parseFeedNowMin(localTime, routeDay?.date || null);
   const byHour = new Map();
   for (const gwId of gwIds) {
     const gwBlock = dirRoutes[gwId];
@@ -323,7 +325,14 @@ export function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta, loca
     for (const row of gwBlock.hours) {
       if (!byHour.has(row.h)) byHour.set(row.h, []);
       const totalS = Math.round(f.feederS + row.m_s);
-      const actualS = Number.isFinite(row.act_s) && row.act_s > 0 ? Math.round(f.feederS + row.act_s) : null;
+      const obs = resolveObservedActual({
+        dir,
+        hour: row.h,
+        feederS: f.feederS,
+        row,
+        obsBins: gwBlock.obs_bins || null,
+        feedNowMin,
+      });
       byHour.get(row.h).push({
         gateway: gwId,
         route: gwBlock.route,
@@ -343,11 +352,11 @@ export function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta, loca
         tempC: Number.isFinite(row.tc) ? row.tc : null,
         reason: row.r || '',
         past: Boolean(row.past),
-        actualS,
-        actualState: row.act_st === 'settled' || row.act_st === 'inflight' ? row.act_st : null,
-        actualCovPct: Number.isFinite(row.act_cov) ? Math.round(row.act_cov) : null,
-        actualMeanMph: Number.isFinite(row.act_mph) ? Math.round(row.act_mph) : null,
-        actualClosed: Boolean(row.act_cl),
+        actualS: obs.actualS,
+        actualState: obs.actualState,
+        actualCovPct: obs.actualCovPct,
+        actualMeanMph: obs.actualMeanMph,
+        actualClosed: obs.actualClosed,
       });
     }
   }

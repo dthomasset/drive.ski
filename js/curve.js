@@ -501,10 +501,14 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
   const lineTopY = hasObserved ? 34 : 26;
   if (selPt) {
     if (selIsPastObs) {
+      const obsDotMarkup =
+        selPt.actualState === 'inflight'
+          ? `<circle cx="${selPt.x.toFixed(1)}" cy="${selPt.actY.toFixed(1)}" r="6.8" fill="#faf9f6" stroke="#475569" stroke-width="2.6"/>`
+          : `<circle cx="${selPt.x.toFixed(1)}" cy="${selPt.actY.toFixed(1)}" r="7.5" fill="#334155" stroke="#faf9f6" stroke-width="3"/>`;
       markerMarkup =
         `<line x1="${selPt.x.toFixed(1)}" y1="${lineTopY}" x2="${selPt.x.toFixed(1)}" y2="${yBase}" stroke="#475569" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.55"/>` +
         `<circle cx="${selPt.x.toFixed(1)}" cy="${selPt.y.toFixed(1)}" r="5.5" fill="#faf9f6" stroke="${pointColor(selPt).stroke}" stroke-width="2" opacity="0.80"/>` +
-        `<circle cx="${selPt.x.toFixed(1)}" cy="${selPt.actY.toFixed(1)}" r="7.5" fill="#334155" stroke="#faf9f6" stroke-width="3"/>`;
+        obsDotMarkup;
     } else {
       const markerColor = pointColor(selPt).stroke;
       let calliperMarkup = '';

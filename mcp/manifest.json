@@ -388,6 +388,7 @@
                 "reason",
                 "delay_attribution",
                 "actual_s",
+                "actual_state",
                 "past"
               ],
               "properties": {
@@ -418,6 +419,7 @@
                   }
                 },
                 "actual_s": { "type": ["integer", "null"] },
+                "actual_state": { "type": ["string", "null"], "enum": ["settled", "inflight", null] },
                 "past": { "type": "boolean" }
               }
             }
