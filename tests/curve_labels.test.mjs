@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { buildWaveCurveSvg } from '../js/curve.js';
+import { computeAsymmetricUncertaintyBands, computeGoldenWindows } from '../js/uncertainty.js';
 
 function parseSvgTextBoxes(svg) {
   const boxes = [];
@@ -43,7 +44,17 @@ function findOverlappingPairs(svg) {
   return hits;
 }
 
-function makeHour({ hour, durationS, delayMin, past = false, actualS = null, actualState = null }) {
+function makeHour({
+  hour,
+  durationS,
+  delayMin,
+  past = false,
+  actualS = null,
+  actualState = null,
+  loS = undefined,
+  hiS = undefined,
+  rel = undefined,
+}) {
   const fmt = (s) => {
     const m = Math.round(s / 60);
     return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`;
@@ -63,6 +74,9 @@ function makeHour({ hour, durationS, delayMin, past = false, actualS = null, act
     actualS,
     actualHuman: actualS !== null ? fmt(actualS) : null,
     actualState,
+    ...(loS !== undefined ? { loS } : {}),
+    ...(hiS !== undefined ? { hiS } : {}),
+    ...(rel !== undefined ? { rel } : {}),
   };
 }
 
@@ -125,4 +139,35 @@ test('in-flight en route label, Now divider, and all-past peak labels never coll
   const pastSvg = buildWaveCurveSvg({ vm: vmPast, activePt: null, isScrubbed: false }).svg;
   assert.match(pastSvg, />2h35m actual</);
   assert.deepEqual(findOverlappingPairs(pastSvg), []);
+});
+
+test('extreme storm uncertainty suppresses yellow golden window and keeps band Y inside viewBox without crushing actuals', () => {
+  const stormHourly = computeAsymmetricUncertaintyBands([
+    makeHour({ hour: 6, durationS: 7200, delayMin: 12, past: true, actualS: 7800, actualState: 'settled', hiS: 8400, loS: 6600 }),
+    makeHour({ hour: 7, durationS: 7260, delayMin: 13, past: true, actualS: 8580, actualState: 'settled', hiS: 8700, loS: 6600 }),
+    makeHour({ hour: 8, durationS: 7200, delayMin: 12, past: true, actualS: 8100, actualState: 'inflight', hiS: 9000, loS: 6600 }),
+    makeHour({ hour: 9, durationS: 7140, delayMin: 10, hiS: 12540, loS: 6540, rel: 'low' }),
+    makeHour({ hour: 10, durationS: 7200, delayMin: 11, hiS: 12600, loS: 6540, rel: 'low' }),
+    makeHour({ hour: 11, durationS: 7260, delayMin: 12, hiS: 12660, loS: 6600, rel: 'low' }),
+  ], { confidencePct: 75, dataQuality: 'high', horizonDays: 0 });
+
+  // High-volatility storm slots (+45m+ upper bound) must not get highlighted as Golden windows
+  assert.deepEqual(computeGoldenWindows(stormHourly, { dir: 'wb' }), []);
+
+  const vm = { hourly: stormHourly, confidencePct: 75, resort: { dataQuality: 'high' }, date: { horizonDays: 0 } };
+  const { svg, pts } = buildWaveCurveSvg({ vm, activePt: stormHourly[3], isScrubbed: false });
+  assert.doesNotMatch(svg, /ds-golden-band/);
+  // All rendered band Y coords must respect the [yTop-2, yBot+2] clamp ([48, 160]), and extreme s2HiY hits the top clamp
+  let hitTopClamp = false;
+  for (const p of pts) {
+    if (p.s1HiY !== null) assert.ok(p.s1HiY >= 48 && p.s1HiY <= 160, `s1HiY out of clamp: ${p.s1HiY}`);
+    if (p.s2HiY !== null) {
+      assert.ok(p.s2HiY >= 48 && p.s2HiY <= 160, `s2HiY out of clamp: ${p.s2HiY}`);
+      if (p.s2HiY <= 48.5) hitTopClamp = true;
+    }
+  }
+  assert.ok(hitTopClamp, 'extreme storm s2HiY should clamp cleanly at yTop-2 ceiling');
+  // 2h23m observed peak at 7a stays above Y=104 (with s1HiS left in coreDurs it was crushed to ~110.2)
+  const pt7 = pts.find((p) => p.hour === 7);
+  assert.ok(pt7 && pt7.actY < 104, `Observed peak was crushed by s1HiS: actY=${pt7?.actY}`);
 });

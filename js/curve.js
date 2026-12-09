@@ -248,7 +248,6 @@ export function buildWaveCurveSvg({ vm, activePt, isScrubbed }) {
     if (hasObserved && h.past && Number.isFinite(h.actualS)) coreDurs.push(h.actualS);
     if (!h.past && Number.isFinite(h.s2LoS) && Number.isFinite(h.s2HiS)) {
       coreDurs.push(h.s2LoS);
-      if (Number.isFinite(h.s1HiS)) coreDurs.push(h.s1HiS);
       bandHiDurs.push(h.s2HiS);
     }
   }

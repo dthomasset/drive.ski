@@ -29,6 +29,7 @@ const GOLDEN_STEP_H = 0.25;
 const GOLDEN_BOOT_BUFFER_H = 0.5;
 const GOLDEN_MIN_WB_SLOPE_H = 2.75;
 const GOLDEN_SEVERE_DELAY_MIN = 33;
+const GOLDEN_MAX_UP_BOUND_MIN = 45;
 const GOLDEN_WB_RUSH_PEAK_MIN = 15;
 const GOLDEN_WB_RUSH_SWING_MIN = 5;
 const GOLDEN_WB_POST_RELIEF_MIN = 5;
@@ -146,12 +147,16 @@ export function isVolatileRange(pt) {
   );
 }
 
+function resolveUpBoundMin(pt, baseS) {
+  if (!pt) return 0;
+  if (Number.isFinite(pt.upBoundMin)) return pt.upBoundMin;
+  return Number.isFinite(pt.hiS) && Number.isFinite(baseS) ? Math.max(0, Math.round((pt.hiS - baseS) / 60)) : 0;
+}
+
 export function formatHeroBounds(pt) {
   if (!pt || pt.past || pt.closed) return '';
   const baseS = Number.isFinite(pt.curveForecastS) ? pt.curveForecastS : pt.durationS;
-  const upMin = Number.isFinite(pt.upBoundMin)
-    ? pt.upBoundMin
-    : (Number.isFinite(pt.hiS) && Number.isFinite(baseS) ? Math.max(0, Math.round((pt.hiS - baseS) / 60)) : 0);
+  const upMin = resolveUpBoundMin(pt, baseS);
   const dnMin = Number.isFinite(pt.dnBoundMin)
     ? pt.dnBoundMin
     : (Number.isFinite(pt.loS) && Number.isFinite(baseS) ? Math.max(0, Math.round((baseS - pt.loS) / 60)) : 0);
@@ -168,17 +173,23 @@ function parseLiftClockHour(clockStr, fallback) {
   return parts[0] + parts[1] / 60;
 }
 
+function isVolatileForGolden(pt, durS) {
+  return !pt || resolveUpBoundMin(pt, durS) >= GOLDEN_MAX_UP_BOUND_MIN;
+}
+
 function sampleEligibleCurve(hourly) {
   const sorted = hourly.slice().sort((a, b) => a.hour - b.hour);
   const samples = [];
   for (let i = 0; i < sorted.length; i += 1) {
     const a = sorted[i];
     const aDur = Number.isFinite(a?.curveForecastS) ? a.curveForecastS : a?.durationS;
-    if (!a || a.past || a.closed || !Number.isFinite(aDur)) continue;
+    if (!a || a.past || a.closed || !Number.isFinite(aDur) || isVolatileForGolden(a, aDur)) continue;
     const aDelay = Math.max(0, Number(a.delayMin) || 0);
     const b = sorted[i + 1];
     const bDur = Number.isFinite(b?.curveForecastS) ? b.curveForecastS : b?.durationS;
-    const bOk = Boolean(b && b.hour === a.hour + 1 && !b.past && !b.closed && Number.isFinite(bDur));
+    const bOk = Boolean(
+      b && b.hour === a.hour + 1 && !b.past && !b.closed && Number.isFinite(bDur) && !isVolatileForGolden(b, bDur),
+    );
     if (bOk) {
       const bDelay = Math.max(0, Number(b.delayMin) || 0);
       for (let k = 0; k < 4; k += 1) {
