@@ -98,11 +98,80 @@ function apportionMinutes(entries, targetTotal) {
   return scaled.map(({ raw, exact, rem, ...rest }) => rest);
 }
 
-function hasAdverseLiveSurface(vm, activePt) {
-  if (!vm || (vm.date && vm.date.key !== 'today')) return false;
+const _WEATHER_REASON_WHITELIST = [
+  [/\bblizzard\b/i, 'Blizzard'],
+  [/\bwinter storm\b/i, 'Storm warning'],
+  [/\bhigh winds?\b/i, 'High winds'],
+  [/\bgusty pass\b|\bwindy pass\b/i, 'Gusty pass'],
+  [/\bchain law\b/i, 'Chain law'],
+  [/\btraction law\b/i, 'Traction law'],
+  [/\bicy roads?\b/i, 'Icy roads'],
+  [/\bsnow\s*-?\s*packed roads?\b/i, 'Snowpacked'],
+  [/\bwinter weather advisory\b/i, 'Weather advisory'],
+];
+
+function resolveLiveSurfaceCond(vm, activePt) {
+  if (!vm || (vm.date && vm.date.key !== 'today')) return null;
   const explicitKey = resolveExplicitRouteKey(activePt);
   const isStandaloneAlt = Boolean(explicitKey && explicitKey in ROUTE_DISPLAY_META);
-  const cond = formatRoadCondition(resolveRouteRoadCondition(vm, explicitKey, isStandaloneAlt));
+  return formatRoadCondition(resolveRouteRoadCondition(vm, explicitKey, isStandaloneAlt));
+}
+
+function resolveLiveOperationalControls(vm, activePt) {
+  if (!vm || (vm.date && vm.date.key !== 'today') || activePt?.past) return null;
+  const explicitKey = resolveExplicitRouteKey(activePt);
+  const isStandaloneAlt = Boolean(explicitKey && explicitKey in ROUTE_DISPLAY_META);
+  if (isStandaloneAlt) {
+    const direct = vm.liveRoutes?.[explicitKey]?.operational_controls;
+    if (direct) return direct;
+    if (vm.resort?.corridorId === ROUTE_DISPLAY_META[explicitKey].corridorId) {
+      return vm.liveCorridor?.operational_controls || null;
+    }
+    return null;
+  }
+  return vm.liveCorridor?.operational_controls || null;
+}
+
+function buildWeatherRowLabel(activePt, vm, snowTxt, tempTxt) {
+  if (snowTxt) return [snowTxt, tempTxt].filter(Boolean).join(' · ');
+  const cues = [];
+  const pushCue = (lbl) => {
+    if (!lbl || cues.length >= 2) return;
+    const low = lbl.toLowerCase();
+    const isDup = cues.some((c) => {
+      const cl = c.toLowerCase();
+      return cl === low || (/\bicy\b/.test(cl) && /\bicy\b/.test(low)) || (/\bsnow/.test(cl) && /\bsnow/.test(low));
+    });
+    if (!isDup) cues.push(lbl);
+  };
+  const pushWhitelist = (txt) => {
+    const str = String(txt || '');
+    if (!str) return;
+    for (const [re, label] of _WEATHER_REASON_WHITELIST) {
+      if (cues.length >= 2) break;
+      if (re.test(str)) pushCue(label);
+    }
+  };
+  const liveOps = resolveLiveOperationalControls(vm, activePt);
+  if (liveOps?.chain_law_code18) pushCue('Chain law');
+  else if (liveOps?.traction_law_code15) pushCue('Traction law');
+  if (!activePt?.past) {
+    const cond = resolveLiveSurfaceCond(vm, activePt);
+    if (cond && cond.tone === 'warn') pushCue(cond.text);
+  }
+  const activeAlerts = Array.isArray(vm?.activeAlerts) ? vm.activeAlerts : [];
+  for (const a of activeAlerts) {
+    if (cues.length >= 2) break;
+    if (!isAlertActiveAtHour(a, vm?.date?.date, activePt?.hour)) continue;
+    pushWhitelist(a?.event);
+  }
+  pushWhitelist(activePt?.reason);
+  if (cues.length === 0) pushCue('Road weather');
+  return [...cues, tempTxt].filter(Boolean).join(' · ');
+}
+
+function hasAdverseLiveSurface(vm, activePt) {
+  const cond = resolveLiveSurfaceCond(vm, activePt);
   return Boolean(cond && cond.tone === 'warn');
 }
 
@@ -131,9 +200,10 @@ export function buildTimeBreakdown(activePt, vm = null) {
   if (delayMin > 0) {
     const attr = activePt.attr && typeof activePt.attr === 'object' ? activePt.attr : {};
     const trafficLabel = resolveTrafficRowLabel(vm?.date);
+    const wxDelayName = buildWeatherRowLabel(activePt, vm, snowTxt, tempTxt);
     const rawCauses = [
       { kind: 'traffic', raw: Number(attr.t ?? 0), name: trafficLabel },
-      { kind: 'weather', raw: Number(attr.w ?? 0), name: wxDisplay || 'Weather' },
+      { kind: 'weather', raw: Number(attr.w ?? 0), name: wxDelayName || 'Weather' },
       { kind: 'live', raw: Number(attr.l ?? 0), name: 'Live slowdown' },
     ];
     const parts = apportionMinutes(rawCauses, delayMin);

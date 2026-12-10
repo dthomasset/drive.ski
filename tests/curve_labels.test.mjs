@@ -171,3 +171,74 @@ test('extreme storm uncertainty suppresses yellow golden window and keeps band Y
   const pt7 = pts.find((p) => p.hour === 7);
   assert.ok(pt7 && pt7.actY < 104, `Observed peak was crushed by s1HiS: actY=${pt7?.actY}`);
 });
+
+test('dry-cold weather breakdown surfaces structured liveCorridor controls/surface cues and gates non-today & alternate corridors', async () => {
+  const { buildTimeBreakdown } = await import('../js/why_sheet.js');
+  const basePt = {
+    hour: 7,
+    past: false,
+    closed: false,
+    durationS: 8580,
+    delayMin: 30,
+    snowMmH: 0,
+    tempC: -10.8,
+    attr: { t: 0, w: 30, l: 0 },
+    reason: 'I-70 diversion spillover',
+  };
+  const liveVm = {
+    resort: { corridorId: 'US-40' },
+    date: { key: 'today', date: '2026-12-10', dayKind: 'weekday', isHoliday: false },
+    liveCorridor: {
+      road_condition: 'icy',
+      operational_controls: { chain_law_code18: true, traction_law_code15: false },
+    },
+    liveRoutes: {},
+    activeAlerts: [
+      { event: 'High Wind Warning', onset: '2026-12-10T05:00:00-07:00', expires: '2026-12-10T18:00:00-07:00' },
+    ],
+  };
+
+  // 1. Live controls + live surface road_condition read from real vm.liveCorridor shape (not reason text)
+  const bd = buildTimeBreakdown(basePt, liveVm);
+  const wxSeg = bd.segments.find((s) => s.kind === 'weather');
+  assert.ok(wxSeg, 'Weather segment must be present');
+  assert.equal(wxSeg.name, 'Chain law · Icy · 13°F');
+
+  // 2. Live controls off + non-weather spillover reason falls back cleanly without leaking spillover
+  const dryVm = {
+    resort: { corridorId: 'US-40' },
+    date: { key: 'today', date: '2026-12-10', dayKind: 'weekday', isHoliday: false },
+    liveCorridor: {
+      road_condition: 'dry',
+      operational_controls: { chain_law_code18: false, traction_law_code15: false },
+    },
+    liveRoutes: {},
+    activeAlerts: [],
+  };
+  const drySeg = buildTimeBreakdown(basePt, dryVm).segments.find((s) => s.kind === 'weather');
+  assert.equal(drySeg.name, 'Road weather · 13°F');
+
+  // 3. Non-today date ignores live controls and live road_condition
+  const tomorrowVm = {
+    ...liveVm,
+    date: { key: 'tomorrow', date: '2026-12-11', dayKind: 'weekday', isHoliday: false },
+    activeAlerts: [],
+  };
+  const tomorrowSeg = buildTimeBreakdown(basePt, tomorrowVm).segments.find((s) => s.kind === 'weather');
+  assert.equal(tomorrowSeg.name, 'Road weather · 13°F');
+
+  // 4. Standalone alternate route on a different corridor does not inherit I-70 Chain law or I-70 icy surface
+  const altVm = {
+    ...liveVm,
+    resort: { corridorId: 'I-70' },
+    activeAlerts: [],
+  };
+  const altPt = { ...basePt, gateway: 'g_us285_morrison', route: 'US-285 Hoosier', routeShort: 'US-285' };
+  const altSeg = buildTimeBreakdown(altPt, altVm).segments.find((s) => s.kind === 'weather');
+  assert.equal(altSeg.name, 'Road weather · 13°F');
+
+  // 5. Active snowfall still renders snow rate + temp
+  const snowSeg = buildTimeBreakdown({ ...basePt, snowMmH: 6.5 }, liveVm).segments.find((s) => s.kind === 'weather');
+  assert.match(snowSeg.name, /snow/i);
+  assert.match(snowSeg.name, /13°F/);
+});
