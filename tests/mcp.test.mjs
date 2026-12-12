@@ -472,7 +472,7 @@ test('stdio MCP server handles 2025-06-18 negotiation, tools/list, and all 5 too
     const byId = Object.fromEntries(lines.map((r) => [r.id, r]));
 
     assert.equal(byId[1].result.serverInfo.name, 'drive-ski');
-    assert.equal(byId[1].result.serverInfo.version, '2.2.0');
+    assert.equal(byId[1].result.serverInfo.version, '2.2.1');
     assert.equal(byId[1].result.protocolVersion, '2025-06-18');
     assert.equal(typeof byId[1].result.instructions, 'string');
     assert.ok(byId[1].result.instructions.length > 50);
@@ -620,16 +620,16 @@ test('Cloudflare Worker Streamable HTTP MCP endpoint handles GET, OPTIONS, MCP-P
   }
 });
 
-test('Official MCP Registry server.json, discovery manifests, license, security policy, and .well-known/mcp-registry-auth satisfy schema invariants', () => {
+test('Official MCP Registry server.json, root npm package, discovery manifests, license, security policy, and .well-known/mcp-registry-auth satisfy schema invariants', () => {
   const serverJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'server.json'), 'utf8'));
+  const rootPkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'mcp', 'package.json'), 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'mcp', 'manifest.json'), 'utf8'));
   const authProof = fs.readFileSync(path.join(ROOT, '.well-known', 'mcp-registry-auth'), 'utf8').trim();
-  const glamaRoot = JSON.parse(fs.readFileSync(path.join(ROOT, 'glama.json'), 'utf8'));
-  const glamaWk = JSON.parse(fs.readFileSync(path.join(ROOT, '.well-known', 'glama.json'), 'utf8'));
   const serverCard = JSON.parse(fs.readFileSync(path.join(ROOT, '.well-known', 'mcp', 'server-card.json'), 'utf8'));
   const mcpWk = JSON.parse(fs.readFileSync(path.join(ROOT, '.well-known', 'mcp.json'), 'utf8'));
   const aiCatalog = JSON.parse(fs.readFileSync(path.join(ROOT, '.well-known', 'ai-catalog.json'), 'utf8'));
+  const agentCard = JSON.parse(fs.readFileSync(path.join(ROOT, '.well-known', 'agent-card.json'), 'utf8'));
   const apiCatalog = JSON.parse(fs.readFileSync(path.join(ROOT, '.well-known', 'api-catalog'), 'utf8'));
   const securityTxt = fs.readFileSync(path.join(ROOT, '.well-known', 'security.txt'), 'utf8');
   const licenseTxt = fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8');
@@ -637,30 +637,73 @@ test('Official MCP Registry server.json, discovery manifests, license, security 
 
   assert.equal(serverJson.$schema, 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json');
   assert.equal(serverJson.name, 'ski.drive/drive-ski');
+  assert.equal(rootPkgJson.name, 'drive-ski-mcp');
+  assert.equal(rootPkgJson.mcpName, serverJson.name);
+  assert.equal(rootPkgJson.version, manifest.serverInfo.version);
+  assert.equal(rootPkgJson.type, 'module');
+  assert.equal(rootPkgJson.license, 'MIT');
+  assert.equal(rootPkgJson.bin['drive-ski-mcp'], 'mcp/server.mjs');
+  assert.equal(rootPkgJson.exports, undefined);
+  assert.equal(rootPkgJson.dependencies, undefined);
+  assert.equal(rootPkgJson.devDependencies, undefined);
+  assert.equal(rootPkgJson.scripts, undefined);
+  assert.ok(Array.isArray(rootPkgJson.files) && rootPkgJson.files.length > 0);
+  const packedSet = new Set(rootPkgJson.files);
+  for (const rel of rootPkgJson.files) {
+    assert.equal(fs.existsSync(path.join(ROOT, rel)), true, `Missing npm package file: ${rel}`);
+  }
+  const seen = new Set();
+  const stack = ['mcp/server.mjs'];
+  while (stack.length) {
+    const rel = stack.pop();
+    if (seen.has(rel)) continue;
+    seen.add(rel);
+    assert.equal(packedSet.has(rel), true, `Transitive runtime import missing from package.json files: ${rel}`);
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    for (const m of src.matchAll(/\bfrom\s+['"](\.[^'"]+)['"]/g)) {
+      const target = path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[1]));
+      if (!seen.has(target)) stack.push(target);
+    }
+  }
+  assert.equal(pkgJson.private, true);
   assert.equal(pkgJson.mcpName, serverJson.name);
   assert.equal(serverJson.version, manifest.serverInfo.version);
   assert.equal(pkgJson.version, manifest.serverInfo.version);
-  assert.equal(serverJson.version, '2.2.0');
+  assert.equal(serverJson.version, '2.2.1');
   assert.ok(serverJson.title.length > 0 && serverJson.title.length <= 100);
   assert.ok(serverJson.description.length > 0 && serverJson.description.length <= 100);
   assert.equal(serverJson.websiteUrl, 'https://drive.ski');
   assert.deepEqual(serverJson.repository, {
-    url: 'https://github.com/dthomasset/drive.ski',
+    url: 'https://github.com/drive-ski/drive.ski',
     source: 'github',
     id: '1485291165',
   });
+  assert.deepEqual(serverJson.packages, [
+    {
+      registryType: 'npm',
+      registryBaseUrl: 'https://registry.npmjs.org',
+      identifier: 'drive-ski-mcp',
+      version: '2.2.1',
+      runtimeHint: 'npx',
+      transport: { type: 'stdio' },
+    },
+  ]);
   assert.deepEqual(serverJson.remotes, [{ type: 'streamable-http', url: 'https://drive.ski/mcp' }]);
   assert.match(authProof, /^v=MCPv1; k=ed25519; p=[A-Za-z0-9+/=]{43,44}$/);
-  assert.deepEqual(glamaRoot, glamaWk);
-  assert.ok(glamaRoot.maintainers.includes('dthomasset'));
-  assert.equal(serverCard.version, '2.2.0');
+  assert.equal(fs.existsSync(path.join(ROOT, 'glama.json')), false);
+  assert.equal(fs.existsSync(path.join(ROOT, '.well-known', 'glama.json')), false);
+  assert.equal(serverCard.version, '2.2.1');
+  assert.equal(serverCard.serverInfo.version, '2.2.1');
   assert.equal(serverCard.protocolVersion, '2025-11-25');
   assert.equal(serverCard.transport.url, 'https://drive.ski/mcp');
   assert.equal(serverCard.tools.length, 5);
+  assert.equal(mcpWk.version, '2.2.1');
   assert.equal(mcpWk.endpoint, 'https://drive.ski/mcp');
+  assert.equal(agentCard.version, '2.2.1');
   assert.ok(Array.isArray(aiCatalog.entries) && aiCatalog.entries.length >= 4);
   assert.ok(Array.isArray(apiCatalog.linkset) && apiCatalog.linkset.length >= 2);
-  assert.match(securityTxt, /Contact:/);
+  assert.match(securityTxt, /Contact: https:\/\/github\.com\/drive-ski\/drive\.ski\/security\/advisories\/new/);
+  assert.match(securityTxt, /Contact: mailto:dan@drive\.ski/);
   assert.match(securityTxt, /Expires:/);
   assert.match(licenseTxt, /MIT License/);
   assert.match(securityMd, /Security Policy/);

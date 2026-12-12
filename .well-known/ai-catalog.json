@@ -4,7 +4,7 @@
     "displayName": "Drive.Ski",
     "url": "https://drive.ski",
     "documentationUrl": "https://drive.ski/agents.html",
-    "repositoryUrl": "https://github.com/dthomasset/drive.ski",
+    "repositoryUrl": "https://github.com/drive-ski/drive.ski",
     "license": "MIT"
   },
   "entries": [
@@ -15,7 +15,7 @@
       "url": "https://drive.ski/.well-known/mcp/server-card.json",
       "endpoint": "https://drive.ski/mcp",
       "authentication": "none",
-      "description": "Zero-auth, read-only Streamable HTTP MCP server for Colorado ski departure timing, I-70/US-40/US-285 CDOT radar speeds, traction/chain laws, NWS winter alerts, and radar-graded accuracy receipts across 9 resorts."
+      "description": "Zero-auth, read-only Streamable HTTP MCP server for Colorado ski departure timing, I-70/US-6/US-40/US-285 CDOT radar speeds, traction/chain laws, NWS winter alerts, and radar-graded accuracy receipts across 9 resorts."
     },
     {
       "identifier": "ski.drive/a2a",

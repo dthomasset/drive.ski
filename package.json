@@ -1,0 +1,57 @@
+{
+  "name": "drive-ski-mcp",
+  "version": "2.2.1",
+  "mcpName": "ski.drive/drive-ski",
+  "description": "Zero-auth MCP server for Drive.Ski: Colorado ski departure timing, live I-70/US-6/US-40/US-285 CDOT radar, and chain laws.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Drive.Ski <dan@drive.ski> (https://drive.ski)",
+  "homepage": "https://drive.ski/agents.html",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/drive-ski/drive.ski.git"
+  },
+  "bugs": {
+    "url": "https://github.com/drive-ski/drive.ski/issues"
+  },
+  "bin": {
+    "drive-ski-mcp": "mcp/server.mjs"
+  },
+  "files": [
+    "mcp/server.mjs",
+    "mcp/tools.mjs",
+    "mcp/args.mjs",
+    "mcp/compare.mjs",
+    "mcp/http.mjs",
+    "mcp/manifest.json",
+    "js/geohash.js",
+    "js/uncertainty.js",
+    "js/view_model.js",
+    "js/places_search.js",
+    "js/core/observed_actuals.js",
+    "js/sheets/receipts_data.js",
+    "js/sheets/receipts_supplements.js",
+    "LICENSE",
+    "README.md",
+    "SECURITY.md"
+  ],
+  "engines": {
+    "node": ">=18.20.0"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "remote-mcp",
+    "colorado",
+    "ski",
+    "skiing",
+    "breckenridge",
+    "vail",
+    "winter-park",
+    "copper-mountain",
+    "i70",
+    "traffic",
+    "cdot",
+    "nws"
+  ]
+}

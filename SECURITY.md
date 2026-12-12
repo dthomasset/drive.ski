@@ -10,9 +10,10 @@ Drive.Ski (`https://drive.ski` and `https://drive.ski/mcp`) is a read-only, zero
 
 ## Reporting a Vulnerability
 
-Please report security issues privately using GitHub Security Advisories:
+Please report security issues privately using GitHub Security Advisories or email:
 
-* https://github.com/dthomasset/drive.ski/security/advisories/new
+* https://github.com/drive-ski/drive.ski/security/advisories/new
+* dan@drive.ski
 
 Include reproduction steps, affected endpoint or file path, and expected vs. observed behavior. We aim to acknowledge reports within 48 hours and publish remediation details once verified.
 

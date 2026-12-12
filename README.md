@@ -19,10 +19,10 @@ One clear departure time for Colorado ski resorts and going home, backed by zero
 
 ## Zero-Dependency MCP Server (`mcp/`)
 
-Requires Node 18+ with zero external npm dependencies. Exposes 5 read-only tools (`get_ski_departure`, `compare_resorts`, `get_corridor_status`, `list_resorts`, `get_accuracy_receipts`), 4 live `drive://*` resources, and 2 planning prompts using the exact same per-location OSRM + multi-gateway solver as the web app:
+Requires Node 18.20+ with zero external npm dependencies. Exposes 5 read-only tools (`get_ski_departure`, `compare_resorts`, `get_corridor_status`, `list_resorts`, `get_accuracy_receipts`), 4 live `drive://*` resources, and 2 planning prompts using the exact same per-location OSRM + multi-gateway solver as the web app:
 
 * **Hosted Remote MCP (recommended):** `https://drive.ski/mcp` (Streamable HTTP, MCP `2025-11-25`, zero auth)
-* **Local Stdio MCP (Claude Desktop, Cursor, Antigravity, Claude Code):** `node mcp/server.mjs`
+* **Local Stdio MCP (Claude Desktop, Cursor, Antigravity, Claude Code):** `npx -y drive-ski-mcp` (or `node mcp/server.mjs` from a clone)
 * **Self-Hosted Worker:** `cd mcp && wrangler deploy` (`mcp/worker.mjs`)
 
 ## License & Security
