@@ -1,0 +1,33 @@
+#!/usr/bin/env node
+/**
+ * drive.ski - Zero-Dependency Local Stdio MCP Server
+ *
+ * Run directly with Node 18+:
+ *   node mcp/server.mjs
+ *
+ * Optional env:
+ *   DRIVE_SKI_BASE_URL=https://drive.ski
+ */
+
+import readline from 'node:readline';
+import { handleMcpRequest } from './tools.mjs';
+
+const baseUrl = process.env.DRIVE_SKI_BASE_URL || 'https://drive.ski';
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+
+rl.on('line', async (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  let msg;
+  try {
+    msg = JSON.parse(trimmed);
+  } catch {
+    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } })}\n`);
+    return;
+  }
+  const reply = await handleMcpRequest(msg, { baseUrl });
+  if (reply !== null) {
+    process.stdout.write(`${JSON.stringify(reply)}\n`);
+  }
+});

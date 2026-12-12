@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+
+# Agent & Machine Discovery
+# Handbook: https://drive.ski/llms.txt
+# Skill:    https://drive.ski/SKILL.md
+# OpenAPI:  https://drive.ski/openapi.json
+# A2A Card: https://drive.ski/.well-known/agent-card.json
+# MCP:      https://drive.ski/mcp
+
+Sitemap: https://drive.ski/sitemap.xml

@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#faf9f6" />
+  <meta name="description" content="One clear departure time for 9 Colorado ski resorts and going home. Live CDOT radar speeds, OpenTMS closures, and NOAA/NWS forecasts with anonymous neighborhood links." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="drive.ski" />
+  <title>drive.ski | Colorado Ski Traffic &amp; Departure Timing</title>
+  <link rel="canonical" href="https://drive.ski/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="drive.ski" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:url" content="https://drive.ski/" />
+  <meta property="og:title" content="drive.ski | One clear departure time for Colorado ski traffic" />
+  <meta property="og:description" content="One clear departure time for 9 Colorado ski resorts and going home. Live CDOT radar speeds, OpenTMS closures, and NOAA/NWS forecasts with anonymous neighborhood links." />
+  <meta property="og:image" content="https://drive.ski/icons/og-card.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="drive.ski corridor departure wave card showing an early morning clear window before the peak rush, powered by CDOT Wavetronix radar and NOAA/NWS forecasts." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="drive.ski | One clear departure time for Colorado ski traffic" />
+  <meta name="twitter:description" content="One clear departure time for 9 Colorado ski resorts and going home. Live CDOT radar speeds, OpenTMS closures, and NOAA/NWS forecasts." />
+  <meta name="twitter:image" content="https://drive.ski/icons/og-card.png" />
+  <meta name="twitter:image:alt" content="drive.ski corridor departure wave card showing an early morning clear window before the peak rush, powered by CDOT Wavetronix radar and NOAA/NWS forecasts." />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg?v=32" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=32" />
+  <link rel="alternate" type="application/json" title="Drive.Ski Master Catalog" href="api/v1/index.json" />
+  <link rel="alternate" type="application/json" title="Drive.Ski Corridor Feed" href="api/v1/corridor.json" />
+  <link rel="describedby" type="text/plain" title="Agent Handbook (llms.txt)" href="llms.txt" />
+  <link rel="stylesheet" href="styles/app.css?v=32" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://drive.ski/#website",
+        "name": "drive.ski",
+        "url": "https://drive.ski/",
+        "description": "One clear departure time for 9 Colorado ski resorts and going home, backed by CDOT Wavetronix radar speeds, OpenTMS closures, and NOAA/NWS forecasts.",
+        "inLanguage": "en-US"
+      },
+      {
+        "@type": "WebApplication",
+        "@id": "https://drive.ski/#app",
+        "name": "drive.ski",
+        "url": "https://drive.ski/",
+        "applicationCategory": "TravelApplication",
+        "operatingSystem": "Any",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "areaServed": {
+          "@type": "State",
+          "name": "Colorado"
+        },
+        "image": "https://drive.ski/icons/og-card.png",
+        "description": "Per-neighborhood Colorado mountain corridor departure timing across 9 ski resorts and 6 highway gateways with zero cookies and anonymous 6-character zone short links.",
+        "isPartOf": {
+          "@id": "https://drive.ski/#website"
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a href="#ds-main" class="skip-link">Skip to departure time</a>
+
+  <div class="ds-page">
+    <div class="ds-upper">
+      <header class="ds-top">
+        <a href="./" class="ds-brand"><svg class="ds-brand-mark" width="14" height="15" viewBox="100 96 312 326" aria-hidden="true"><path d="M 196 108 L 368 108 L 351 154 L 196 154 A 41 41 0 0 0 196 236 L 214 236 L 197 282 A 87 87 0 0 1 196 108 Z" fill="currentColor"/><polygon points="234,236 294,236 277,282 217,282" fill="#c8963e"/><path d="M 316 236 A 87 87 0 0 1 316 410 L 144 410 L 161 364 L 316 364 A 41 41 0 0 0 316 282 L 298 282 Z" fill="#0f766e"/></svg><span>drive<span class="ds-brand-dot">.</span>ski</span></a>
+        <span id="ds-fresh" hidden></span>
+      </header>
+
+      <main id="ds-main" class="ds-main" tabindex="-1">
+        <div class="ds-madlib" aria-label="Trip selector">
+          <span id="ds-madlib-body" class="ds-madlib-body">
+            <button type="button" class="ds-tap" popovertarget="ds-origin-pop" id="ds-origin-word">Denver</button>
+            <span class="ds-arrow" aria-hidden="true">→</span>
+            <button type="button" class="ds-tap" popovertarget="ds-resort-pop" id="ds-resort-word">Breck</button>
+          </span>
+          <span class="ds-sep" aria-hidden="true">·</span>
+          <button type="button" class="ds-tap" popovertarget="ds-date-pop" id="ds-date-word">Tomorrow</button>
+          <button type="button" class="ds-flip" id="ds-flip-dir" title="Switch Going Up / Going Home" aria-label="Switch travel direction">⇄</button>
+        </div>
+
+        <section class="ds-hero" aria-live="polite">
+          <div class="ds-time" id="ds-time">--:--</div>
+          <div class="ds-stat" id="ds-stat">Loading corridor timing...</div>
+          <div class="ds-detour" id="ds-detour" hidden></div>
+        </section>
+
+        <section class="ds-wave-section" aria-label="Hourly drive time curve">
+          <div class="ds-wave-host" id="ds-wave-host"></div>
+          <div class="ds-axis" id="ds-axis"></div>
+        </section>
+
+        <section class="ds-meta-section" id="ds-meta-section" aria-label="Route alerts" hidden>
+          <div class="ds-meta-row">
+            <span id="ds-obs-text"></span>
+            <span id="ds-alert-text"></span>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <footer class="ds-foot">
+      <div class="ds-foot-actions">
+        <button type="button" class="ds-foot-btn ds-foot-btn--strong" id="ds-share-btn">Share</button>
+        <button type="button" class="ds-foot-btn" popovertarget="ds-why-pop">Why ▾</button>
+        <button type="button" class="ds-foot-btn" popovertarget="ds-receipts-pop">Receipts</button>
+      </div>
+      <div class="ds-zone-foot">
+        <button type="button" class="ds-foot-link" id="ds-install-btn" hidden>Install</button>
+        <span id="ds-install-sep" aria-hidden="true" hidden>·</span>
+        <span id="ds-short-display">drive.ski</span>
+        <span aria-hidden="true">·</span>
+        <a href="about.html">About</a>
+        <span aria-hidden="true">·</span>
+        <a href="agents.html">Agents</a>
+        <span aria-hidden="true">·</span>
+        <a href="mailto:dan@drive.ski?subject=drive.ski%20feedback">Feedback</a>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Origin / Anonymous Address Sheet -->
+  <div id="ds-origin-pop" class="ds-sheet" popover>
+    <div class="ds-sheet__head">
+      <h2>Starting Zone</h2>
+      <button type="button" class="ds-sheet__close" popovertarget="ds-origin-pop" popovertargetaction="hide">Done</button>
+    </div>
+    <div class="ds-sheet__body">
+      <div class="ds-search-row">
+        <input type="search" id="ds-address-input" class="ds-input" placeholder="Colorado ZIP code or city" autocomplete="postal-code" inputmode="search" />
+        <button type="button" id="ds-gps-btn" class="ds-pill-btn">GPS</button>
+      </div>
+      <div id="ds-suggest" class="ds-suggest" role="listbox" hidden></div>
+      <p class="ds-hint">Stays on your device. Converts to an anonymous 6-character zone (~0.4 mi) in your link.</p>
+      <div class="ds-grid-pills" id="ds-hub-grid"></div>
+    </div>
+  </div>
+
+  <!-- Resort Picker Sheet -->
+  <div id="ds-resort-pop" class="ds-sheet" popover>
+    <div class="ds-sheet__head">
+      <h2 id="ds-resort-sheet-title">Destination</h2>
+      <button type="button" class="ds-sheet__close" popovertarget="ds-resort-pop" popovertargetaction="hide">Done</button>
+    </div>
+    <div class="ds-sheet__body">
+      <div class="ds-grid-pills" id="ds-resort-grid"></div>
+    </div>
+  </div>
+
+  <!-- Date Picker Sheet -->
+  <div id="ds-date-pop" class="ds-sheet" popover>
+    <div class="ds-sheet__head">
+      <h2>When</h2>
+      <button type="button" class="ds-sheet__close" popovertarget="ds-date-pop" popovertargetaction="hide">Done</button>
+    </div>
+    <div class="ds-sheet__body">
+      <div class="ds-grid-pills" id="ds-date-grid"></div>
+    </div>
+  </div>
+
+  <!-- Why / Live Zones / Gateways Sheet -->
+  <div id="ds-why-pop" class="ds-sheet" popover>
+    <div class="ds-sheet__head">
+      <div>
+        <h2 id="ds-why-title">Why This Call</h2>
+        <div class="ds-sheet__sub" id="ds-why-sub"></div>
+      </div>
+      <button type="button" class="ds-sheet__close" popovertarget="ds-why-pop" popovertargetaction="hide">Done</button>
+    </div>
+    <div class="ds-sheet__body ds-why-body" id="ds-why-body">Loading details...</div>
+  </div>
+
+  <!-- Accuracy Receipts Sheet -->
+  <div id="ds-receipts-pop" class="ds-sheet" popover>
+    <div class="ds-sheet__head">
+      <div>
+        <div class="ds-rc-title-line">
+          <h2>How We Did</h2>
+          <span class="ds-arrow" aria-hidden="true">·</span>
+          <button type="button" class="ds-tap ds-rc-tap" id="ds-receipts-range" aria-expanded="false">Today</button>
+        </div>
+        <div class="ds-sheet__sub" id="ds-receipts-sub">Locked calls vs. CDOT radar</div>
+      </div>
+      <button type="button" class="ds-sheet__close" popovertarget="ds-receipts-pop" popovertargetaction="hide">Done</button>
+    </div>
+    <div class="ds-sheet__body ds-why-body" id="ds-receipts-body">Loading...</div>
+  </div>
+
+  <div id="ds-toast" class="ds-toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "./js/analytics.js": "./js/analytics.js?v=32",
+      "./js/core/live_refresh.js": "./js/core/live_refresh.js?v=32",
+      "./js/core/observed_actuals.js": "./js/core/observed_actuals.js?v=32",
+      "./js/curve.js": "./js/curve.js?v=32",
+      "./js/geohash.js": "./js/geohash.js?v=32",
+      "./js/places_search.js": "./js/places_search.js?v=32",
+      "./js/sheets/corridor_ribbon.js": "./js/sheets/corridor_ribbon.js?v=32",
+      "./js/sheets/receipts.js": "./js/sheets/receipts.js?v=32",
+      "./js/sheets/receipts_data.js": "./js/sheets/receipts_data.js?v=32",
+      "./js/sheets/receipts_supplements.js": "./js/sheets/receipts_supplements.js?v=32",
+      "./js/uncertainty.js": "./js/uncertainty.js?v=32",
+      "./js/view_model.js": "./js/view_model.js?v=32",
+      "./js/why_sheet.js": "./js/why_sheet.js?v=32"
+    }
+  }
+  </script>
+  <script type="module" src="js/app.js?v=32"></script>
+</body>
+</html>

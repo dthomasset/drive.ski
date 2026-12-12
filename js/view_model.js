@@ -1,0 +1,763 @@
+/**
+ * drive.ski - Pure v2.0 Adaptive Multi-Gateway View-Model
+ *
+ * Combines public OSRM Front Range gateway feeder times (/api/v1/feeders.json)
+ * with server-precomputed per-gateway mountain legs (/api/v1/resorts/{slug}.json
+ * route_days) via pure addition + min() across open routes for every anonymous
+ * 6-character geohash and departure hour. Zero proprietary physics in client JS.
+ */
+
+import { parseFeedNowMin, resolveObservedActual } from './core/observed_actuals.js';
+import { decodeGeohash, encodeGeohash, haversineKm, isInColoradoGeohash } from './geohash.js';
+import {
+  STORM_SPREAD_THRESHOLD_S,
+  computeAsymmetricUncertaintyBands,
+  computeGoldenWindows,
+  ebCost,
+  formatDecimalClock,
+  formatDurationHuman,
+  formatHeroBounds,
+  formatHourParts,
+  isVolatileRange,
+  resolveDefaultActiveHour,
+  resolveReliabilityTier,
+  selectSkiDayWindow,
+  solveArriveBy,
+  strategyLabel,
+  wbCost,
+} from './uncertainty.js';
+
+export {
+  STORM_SPREAD_THRESHOLD_S,
+  computeAsymmetricUncertaintyBands,
+  computeGoldenWindows,
+  ebCost,
+  formatDecimalClock,
+  formatDurationHuman,
+  formatHeroBounds,
+  formatHourParts,
+  isVolatileRange,
+  resolveDefaultActiveHour,
+  resolveReliabilityTier,
+  solveArriveBy,
+  wbCost,
+};
+
+const RAW_HUBS = [
+  { id: 'denver', label: 'Denver', short: 'Denver', lat: 39.7392, lon: -104.9903 },
+  { id: 'boulder', label: 'Boulder', short: 'Boulder', lat: 40.0150, lon: -105.2705 },
+  { id: 'golden', label: 'Golden', short: 'Golden', lat: 39.7555, lon: -105.2211 },
+  { id: 'dia', label: 'Denver Airport (DEN)', short: 'DIA', lat: 39.8561, lon: -104.6737 },
+  { id: 'colorado-springs', label: 'Colorado Springs', short: 'Colo Springs', lat: 38.8339, lon: -104.8214 },
+  { id: 'fort-collins', label: 'Fort Collins', short: 'Fort Collins', lat: 40.5853, lon: -105.0844 },
+];
+
+export const CANONICAL_HUBS = RAW_HUBS.map((h) => ({
+  ...h,
+  geohash: encodeGeohash(h.lat, h.lon, 6),
+}));
+
+export const DEFAULT_HUB_GEOHASH = CANONICAL_HUBS[0].geohash;
+
+const ROUTE_SHORT_MAP = {
+  'US-6 Clear Creek': 'US-6',
+  'I-70 Floyd Hill': 'I-70',
+  'US-285 Hoosier': 'US-285',
+  'US-24 Ute Pass': 'US-24',
+  'CO-119 Boulder Cyn': 'CO-119',
+  'CO-72 Coal Creek': 'CO-72',
+  'US-40 Berthoud': 'US-40',
+};
+
+const DETOUR_NAME_MAP = {
+  'US-285 Hoosier': 'Hoosier Pass',
+  'US-6 Clear Creek': 'US-6 Clear Creek',
+  'US-24 Ute Pass': 'Ute Pass',
+  'CO-72 Coal Creek': 'Coal Creek',
+  'CO-119 Boulder Cyn': 'Boulder Canyon',
+  'I-70 Floyd Hill': 'I-70',
+  'US-40 Berthoud': 'Berthoud Pass',
+};
+
+const OUTER_ROAD_SPEED_MPS = 20.1168;
+const OUTER_ROAD_CIRCUITY = 1.28;
+const METERS_TO_MILES = 1 / 1609.344;
+const PLACE_EXACT_KM = 5.5;
+const PLACE_NEAR_KM = 16.0;
+
+export const STALE_FEED_THRESHOLD_S = 1200;
+
+export function shortRouteLabel(route) {
+  if (!route) return '';
+  if (ROUTE_SHORT_MAP[route]) return ROUTE_SHORT_MAP[route];
+  const m = String(route).match(/^((?:I|US|CO)-\d+)/i);
+  return m ? m[1].toUpperCase() : String(route);
+}
+
+export function formatTempF(tempC) {
+  if (!Number.isFinite(tempC)) return null;
+  return `${Math.round((tempC * 9) / 5 + 32)}°F`;
+}
+
+export function formatSnowInHr(snowMmH) {
+  if (!Number.isFinite(snowMmH) || snowMmH <= 0.1) return null;
+  const inHr = snowMmH / 25.4;
+  return `${inHr < 0.1 ? '<0.1' : inHr.toFixed(1)} in/hr`;
+}
+
+export function formatSnowLabel(snowMmH) {
+  if (!Number.isFinite(snowMmH) || snowMmH <= 0.1) return null;
+  const inHr = snowMmH / 25.4;
+  if (inHr < 0.1) return 'Light snow';
+  if (inHr < 0.25) return `Snow (${inHr.toFixed(1)} in/hr)`;
+  return `Heavy snow (${inHr.toFixed(1)} in/hr)`;
+}
+
+function compactPlaceName(label) {
+  if (!label) return 'Front Range';
+  if (/Denver Airport/i.test(label)) return 'DIA';
+  if (/Colorado Springs/i.test(label)) return 'Colo Springs';
+  return String(label).split(' / ')[0].trim();
+}
+
+/**
+ * Exact client twin of server interp_grid_feeder over the 960-node OSRM mesh.
+ * Adds bounded road-distance offset only when a point sits outside grid bounds.
+ */
+export function interpFeeders(feeders, lat, lon) {
+  if (!feeders?.bounds || !Array.isArray(feeders.gateways) || !Array.isArray(feeders.dur_min)) {
+    return null;
+  }
+  const b = feeders.bounds;
+  const rows = Number(b.rows);
+  const cols = Number(b.cols);
+  const step = Number(b.step_deg);
+  const gws = feeders.gateways;
+  const nGw = gws.length;
+
+  const clampedLat = Math.max(b.lat_min, Math.min(b.lat_max, lat));
+  const clampedLon = Math.max(b.lon_min, Math.min(b.lon_max, lon));
+  const outKm = haversineKm(lat, lon, clampedLat, clampedLon);
+  const extraS = outKm > 0.5 ? Math.round((outKm * OUTER_ROAD_CIRCUITY * 1000) / OUTER_ROAD_SPEED_MPS) : 0;
+  const extraM = outKm > 0.5 ? Math.round(outKm * OUTER_ROAD_CIRCUITY * 1000) : 0;
+
+  const rf = Math.max(0, Math.min(rows - 1.0001, (clampedLat - b.lat_min) / step));
+  const cf = Math.max(0, Math.min(cols - 1.0001, (clampedLon - b.lon_min) / step));
+  const r0 = Math.floor(rf);
+  const c0 = Math.floor(cf);
+  const r1 = Math.min(rows - 1, r0 + 1);
+  const c1 = Math.min(cols - 1, c0 + 1);
+  const dr = rf - r0;
+  const dc = cf - c0;
+
+  const out = {};
+  for (let j = 0; j < nGw; j += 1) {
+    const at = (r, c, arr) => Number(arr[(r * cols + c) * nGw + j] || 0);
+    const dMin =
+      at(r0, c0, feeders.dur_min) * (1 - dr) * (1 - dc) +
+      at(r1, c0, feeders.dur_min) * dr * (1 - dc) +
+      at(r0, c1, feeders.dur_min) * (1 - dr) * dc +
+      at(r1, c1, feeders.dur_min) * dr * dc;
+    const dKm =
+      at(r0, c0, feeders.dist_km) * (1 - dr) * (1 - dc) +
+      at(r1, c0, feeders.dist_km) * dr * (1 - dc) +
+      at(r0, c1, feeders.dist_km) * (1 - dr) * dc +
+      at(r1, c1, feeders.dist_km) * dr * dc;
+    out[gws[j].id] = {
+      feederS: Math.round(dMin * 60) + extraS,
+      feederM: Math.round(dKm * 1000) + extraM,
+    };
+  }
+  return out;
+}
+
+export function resolveOriginZone(geohash, feeders = null) {
+  const safeHash = isInColoradoGeohash(geohash) ? geohash.toLowerCase().slice(0, 6) : DEFAULT_HUB_GEOHASH;
+  const pt = decodeGeohash(safeHash) || { lat: 39.7392, lon: -104.9903 };
+
+  const nearestHub = CANONICAL_HUBS
+    .map((hub) => ({ hub, distKm: haversineKm(pt.lat, pt.lon, hub.lat, hub.lon) }))
+    .sort((a, b) => a.distKm - b.distKm)[0];
+
+  const places = Array.isArray(feeders?.places) && feeders.places.length > 0 ? feeders.places : CANONICAL_HUBS;
+  const nearestPlace = places
+    .map((p) => ({ place: p, distKm: haversineKm(pt.lat, pt.lon, p.lat, p.lon) }))
+    .sort((a, b) => a.distKm - b.distKm)[0];
+
+  const shortPlace = compactPlaceName(nearestPlace.place.short || nearestPlace.place.label);
+  let displayLabel;
+  let fullLabel;
+  if (nearestPlace.distKm <= PLACE_EXACT_KM) {
+    displayLabel = shortPlace;
+    fullLabel = `${nearestPlace.place.label} (${safeHash})`;
+  } else if (nearestPlace.distKm <= PLACE_NEAR_KM) {
+    displayLabel = `Near ${shortPlace}`;
+    fullLabel = `Zone ${safeHash} (near ${nearestPlace.place.label})`;
+  } else {
+    displayLabel = `Zone ${safeHash}`;
+    fullLabel = `Zone ${safeHash} (Front Range)`;
+  }
+
+  return {
+    snapped: nearestHub.distKm <= 4.0,
+    hubId: nearestHub.hub.id,
+    displayLabel,
+    fullLabel,
+    geohash: safeHash,
+    lat: pt.lat,
+    lon: pt.lon,
+  };
+}
+
+export function buildDayOptions(resortFeed) {
+  if (Array.isArray(resortFeed?.route_days) && resortFeed.route_days.length > 0) {
+    return resortFeed.route_days.map((d, idx) => ({
+      date: d.date,
+      key: idx === 0 ? 'today' : idx === 1 ? 'tomorrow' : 'outlook',
+      shortLabel: idx === 0 ? 'Today' : idx === 1 ? 'Tomorrow' : d.day_label,
+      dayKind: d.day_kind,
+      isHoliday: Boolean(d.is_holiday),
+      horizonDays: d.horizon_days ?? idx,
+    }));
+  }
+  const options = [];
+  if (resortFeed?.summaries?.today?.date) {
+    options.push({
+      date: resortFeed.summaries.today.date,
+      key: 'today',
+      shortLabel: 'Today',
+      dayKind: resortFeed.summaries.today.day_kind,
+      isHoliday: Boolean(resortFeed.summaries.today.is_holiday),
+      horizonDays: 0,
+    });
+  }
+  if (resortFeed?.summaries?.tomorrow?.date) {
+    options.push({
+      date: resortFeed.summaries.tomorrow.date,
+      key: 'tomorrow',
+      shortLabel: 'Tomorrow',
+      dayKind: resortFeed.summaries.tomorrow.day_kind,
+      isHoliday: Boolean(resortFeed.summaries.tomorrow.is_holiday),
+      horizonDays: 1,
+    });
+  }
+  for (const d of resortFeed?.outlook_days || []) {
+    options.push({
+      date: d.date,
+      key: 'outlook',
+      shortLabel: d.day_label,
+      dayKind: d.day_kind,
+      isHoliday: Boolean(d.is_holiday),
+      horizonDays: 2,
+    });
+  }
+  return options;
+}
+
+function normalizeAttr(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const pick = (a, b) => (Number.isFinite(Number(a ?? b)) ? Math.max(0, Number(a ?? b)) : 0);
+  const clean = { t: pick(raw.t, raw.traffic), w: pick(raw.w, raw.weather), l: pick(raw.l, raw.live) };
+  return clean.t > 0 || clean.w > 0 || clean.l > 0 ? clean : null;
+}
+
+export function formatHeroDuration(pt) {
+  if (!pt) return '--';
+  const base = pt.durationHuman || formatDurationHuman(pt.durationS);
+  const bounds = formatHeroBounds(pt);
+  return bounds ? `${base} ${bounds}` : base;
+}
+
+export function formatFreshClock(localTime) {
+  const m = String(localTime || '').match(/(\d{2}):(\d{2})/);
+  if (!m) return 'Live';
+  const h24 = Number(m[1]);
+  return `${h24 % 12 === 0 ? 12 : h24 % 12}:${m[2]} ${h24 >= 12 ? 'PM' : 'AM'}`;
+}
+
+export function resolveFeedFreshness({ generatedAtUtc, localTime, nowMs = Date.now() }) {
+  const genMs = generatedAtUtc ? Date.parse(generatedAtUtc) : NaN;
+  if (!Number.isFinite(genMs)) return { text: formatFreshClock(localTime), isStale: false, ageS: null };
+  const ageS = Math.max(0, Math.floor((nowMs - genMs) / 1000));
+  if (ageS <= STALE_FEED_THRESHOLD_S) return { text: formatFreshClock(localTime), isStale: false, ageS };
+  const text = ageS >= 3600 ? `Updated ${Math.max(1, Math.round(ageS / 3600))}h ago` : `Updated ${Math.max(20, Math.round(ageS / 60))}m ago`;
+  return { text, isStale: true, ageS };
+}
+
+export function buildReliabilityMeter(vm, activePt) {
+  if ((!activePt && vm?.pastWindow) || activePt?.past) {
+    const obsPt = activePt || [...(vm?.hourly || [])].reverse().find((h) => h.past && (Number.isFinite(h.actualS) || h.actualClosed)) || null;
+    if (obsPt && (Number.isFinite(obsPt.actualS) || obsPt.actualClosed)) {
+      const cov = Number.isFinite(obsPt.actualCovPct) ? Math.max(0, Math.min(100, Math.round(obsPt.actualCovPct))) : 85;
+      const isInflight = obsPt.actualState === 'inflight';
+      const barClass = cov < 50 ? 'ds-hairline--low' : cov < 80 ? 'ds-hairline--mid' : '';
+      return { value: cov, barClass, text: isInflight ? `Measured ${cov}% · en route` : `Measured ${cov}% of route`, state: isInflight ? 'inflight' : 'observed' };
+    }
+    return { value: 0, barClass: 'ds-conf-bar--muted', text: 'Window passed · unmeasured', state: 'unmeasured' };
+  }
+  const tier = resolveReliabilityTier(activePt?.rel, activePt?.confidence ?? vm?.confidencePct);
+  if (tier === 'high') return { value: 90, barClass: '', text: 'High reliability', state: 'high' };
+  if (tier === 'moderate') return { value: 58, barClass: 'ds-hairline--mid', text: 'Moderate reliability', state: 'moderate' };
+  return { value: 28, barClass: 'ds-hairline--low', text: 'Low reliability', state: 'low' };
+}
+
+export { buildReceiptsSupplements } from './sheets/receipts_supplements.js';
+
+function resolveTodayNowHour(routeDay, hourly, localTime) {
+  if (Number.isFinite(routeDay?.now_hour)) return Number(routeDay.now_hour);
+  const m = String(localTime || '').match(/^(\d{4}-\d{2}-\d{2})\s+(\d{1,2}):(\d{2})/);
+  if (m && (!routeDay?.date || m[1] === routeDay.date)) return Number(m[2]);
+  return hourly.some((e) => e.past) ? (hourly.find((e) => !e.past)?.hour ?? null) : null;
+}
+
+export function solveAdaptiveRouteDay(routeDay, dir, feederMap, resortMeta, localTime = '') {
+  const dirRoutes = routeDay?.[dir];
+  if (!dirRoutes || !feederMap) return null;
+  const gwIds = Object.keys(dirRoutes);
+  if (gwIds.length === 0) return null;
+
+  const feedNowMin = parseFeedNowMin(localTime, routeDay?.date || null);
+  const byHour = new Map();
+  for (const gwId of gwIds) {
+    const gwBlock = dirRoutes[gwId];
+    const f = feederMap[gwId];
+    if (!f || !Array.isArray(gwBlock?.hours)) continue;
+    for (const row of gwBlock.hours) {
+      if (!byHour.has(row.h)) byHour.set(row.h, []);
+      const totalS = Math.round(f.feederS + row.m_s);
+      const obs = resolveObservedActual({
+        dir,
+        hour: row.h,
+        feederS: f.feederS,
+        row,
+        obsBins: gwBlock.obs_bins || null,
+        feedNowMin,
+      });
+      byHour.get(row.h).push({
+        gateway: gwId,
+        route: gwBlock.route,
+        routeShort: shortRouteLabel(gwBlock.route),
+        totalS,
+        durationHuman: formatDurationHuman(totalS),
+        loS: Math.round(f.feederS + row.lo_s),
+        hiS: Math.round(f.feederS + row.hi_s),
+        distMi: Number(((f.feederM + (gwBlock.dist_m || 0)) * METERS_TO_MILES).toFixed(1)),
+        delayMin: row.d_m ?? 0,
+        status: row.st || 'OPEN',
+        closed: Boolean(row.cl),
+        confidence: row.cf ?? 50,
+        rel: typeof row.rel === 'string' ? row.rel : null,
+        attr: normalizeAttr(row.attr),
+        snowMmH: row.sn ?? 0,
+        tempC: Number.isFinite(row.tc) ? row.tc : null,
+        reason: row.r || '',
+        past: Boolean(row.past),
+        actualS: obs.actualS,
+        actualState: obs.actualState,
+        actualCovPct: obs.actualCovPct,
+        actualMeanMph: obs.actualMeanMph,
+        actualClosed: obs.actualClosed,
+      });
+    }
+  }
+
+  const hoursSorted = [...byHour.keys()].sort((a, b) => a - b);
+  const hourly = hoursSorted.map((hr) => {
+    const cands = byHour.get(hr);
+    const openCands = cands.filter((c) => !c.closed);
+    const ranked = (openCands.length > 0 ? openCands : cands).slice().sort((a, b) => a.totalS - b.totalS);
+    const closedTail = openCands.length > 0 ? cands.filter((c) => c.closed) : [];
+    const winMin = Math.max(1, Math.round(ranked[0].totalS / 60));
+    const allRanked = [...ranked, ...closedTail].map((c, idx) => ({
+      ...c,
+      deltaMin: idx === 0 ? 0 : Math.max(0, Math.round(c.totalS / 60) - winMin),
+    }));
+    const win = ranked[0];
+    const alt = ranked[1] || closedTail[0] || null;
+    const parts = formatHourParts(hr);
+
+    let obsCand = null;
+    if (win.past) {
+      obsCand =
+        (Number.isFinite(win.actualS) ? win : null) ||
+        allRanked.find((c) => Number.isFinite(c.actualS)) ||
+        (win.actualClosed ? win : null) ||
+        allRanked.find((c) => c.actualClosed) ||
+        null;
+    }
+    const actualS = obsCand && Number.isFinite(obsCand.actualS) ? obsCand.actualS : null;
+    const actualClosed = Boolean(obsCand?.actualClosed && actualS === null);
+    const actualGateway = obsCand ? obsCand.gateway : null;
+    const actualMatchesWin = Boolean(obsCand && obsCand.gateway === win.gateway);
+    const compareToObs = Boolean(obsCand && !obsCand.closed);
+    const actualForecastS = compareToObs ? obsCand.totalS : win.totalS;
+    const actualForecastHuman = compareToObs ? obsCand.durationHuman : win.durationHuman;
+    const actualForecastRoute = compareToObs ? obsCand.routeShort : win.routeShort;
+    const curveForecastS =
+      win.past && actualS !== null && obsCand && Number.isFinite(obsCand.totalS)
+        ? obsCand.totalS
+        : win.totalS;
+    const curveDelayMin =
+      win.past && actualS !== null && obsCand && Number.isFinite(obsCand.delayMin)
+        ? obsCand.delayMin
+        : win.delayMin;
+
+    return {
+      hour: hr,
+      label: `${parts.main} ${parts.ampm}`,
+      shortAxis: parts.short,
+      durationS: win.totalS,
+      durationHuman: win.durationHuman,
+      curveForecastS,
+      curveDelayMin,
+      delayMin: win.delayMin,
+      loS: win.loS,
+      hiS: win.hiS,
+      distMi: win.distMi,
+      gateway: win.gateway,
+      route: win.route,
+      routeShort: win.routeShort,
+      altRoute: alt ? alt.route : null,
+      altDeltaMin: alt && !alt.closed ? Math.max(0, Math.round(alt.totalS / 60) - winMin) : null,
+      closed: win.closed,
+      status: win.status,
+      confidence: win.confidence,
+      rel: win.rel,
+      attr: win.attr,
+      snowMmH: win.snowMmH,
+      tempC: win.tempC,
+      reason: win.reason,
+      past: win.past,
+      actualS,
+      actualHuman: actualS !== null ? formatDurationHuman(actualS) : null,
+      actualState: actualS !== null ? (obsCand?.actualState || 'settled') : null,
+      actualCovPct: obsCand?.actualCovPct ?? null,
+      actualMeanMph: obsCand?.actualMeanMph ?? null,
+      actualReason: obsCand ? obsCand.reason : '',
+      actualGateway,
+      actualRoute: obsCand ? obsCand.routeShort : null,
+      actualMatchesWin,
+      actualForecastS: actualS !== null ? actualForecastS : null,
+      actualForecastHuman: actualS !== null ? actualForecastHuman : null,
+      actualForecastRoute: actualS !== null ? actualForecastRoute : null,
+      actualDeltaMin: actualS !== null && compareToObs ? Math.round((actualS - actualForecastS) / 60) : null,
+      actualClosed,
+      candidates: allRanked,
+    };
+  });
+
+  const isToday = routeDay.horizon_days === 0;
+  const { best, pastWindow, options } = selectSkiDayWindow(hourly, {
+    dir,
+    liftOpen: resortMeta.lift_open,
+    liftClose: resortMeta.lift_close,
+    hasEveningTown: Boolean(resortMeta.has_evening_town),
+    isToday,
+  });
+
+  const nowHour = isToday ? resolveTodayNowHour(routeDay, hourly, localTime) : null;
+  let verdict = 'GO';
+  if (pastWindow || !best) {
+    verdict = 'WINDOW_PASSED';
+  } else if (best.closed) {
+    verdict = 'DONT_GO';
+  } else {
+    const nowEntry = isToday && Number.isFinite(nowHour)
+      ? hourly.find((e) => e.hour === nowHour) || null
+      : null;
+    if (isToday && nowEntry && best.hour > nowHour && nowEntry.delayMin - best.delayMin >= 15) {
+      verdict = 'WAIT';
+    } else if (best.delayMin >= 30) {
+      verdict = 'EXPECT_DELAYS';
+    } else if (isToday && Number.isFinite(nowHour) && best.hour === nowHour) {
+      verdict = 'LEAVE_NOW';
+    } else {
+      verdict = 'GO';
+    }
+  }
+
+  const ref = best || hourly[0];
+  return {
+    verdict,
+    pastWindow: Boolean(pastWindow || !best),
+    bestHour: best ? best.hour : null,
+    recommendedRoute: ref?.route || '',
+    recommendedRouteShort: ref?.routeShort || '',
+    altRoute: ref?.altRoute || null,
+    altDeltaMin: ref?.altDeltaMin ?? null,
+    confidencePct: Math.round(ref?.confidence ?? 50),
+    reason: ref?.reason || '',
+    strategyOptions: options,
+    hourly,
+    hasObservedActuals: hourly.some((h) => h.past && Number.isFinite(h.actualS)),
+    adaptiveMode: 'osrm_multi_gateway',
+  };
+}
+
+function solveFallbackFromHubSummary(resortFeed, dayMeta, dir, hubId) {
+  let hubEntries = [];
+  if (dayMeta.key === 'today') hubEntries = resortFeed.summaries?.today?.[dir] || [];
+  else if (dayMeta.key === 'tomorrow') hubEntries = resortFeed.summaries?.tomorrow?.[dir] || [];
+  else hubEntries = (resortFeed.outlook_days || []).find((d) => d.date === dayMeta.date)?.[dir] || [];
+
+  const summary = hubEntries.find((h) => h.hub === hubId) || hubEntries[0] || null;
+  let bestHour = null;
+  if (summary?.best_window) {
+    const m = String(summary.best_window).match(/^(\d{1,2}):00\s*(AM|PM)/i);
+    if (m) bestHour = (Number(m[1]) % 12) + (m[2].toUpperCase() === 'PM' ? 12 : 0);
+  }
+  const hourly = (summary?.hourly || []).map((pt) => {
+    const parts = formatHourParts(pt.hour);
+    const route = pt.route || summary?.recommended_route || '';
+    return {
+      hour: pt.hour,
+      label: pt.label || `${parts.main} ${parts.ampm}`,
+      shortAxis: parts.short,
+      durationS: pt.duration_s,
+      durationHuman: pt.duration_human || formatDurationHuman(pt.duration_s),
+      curveForecastS: pt.duration_s,
+      curveDelayMin: pt.delay_min ?? 0,
+      delayMin: pt.delay_min ?? 0,
+      loS: pt.lo_s ?? pt.duration_s,
+      hiS: pt.hi_s ?? pt.duration_s,
+      route,
+      routeShort: shortRouteLabel(route),
+      closed: pt.status === 'CLOSED',
+      status: pt.status || 'OPEN',
+      confidence: summary?.confidence_pct ?? 50,
+      rel: typeof pt.rel === 'string' ? pt.rel : null,
+      attr: normalizeAttr(pt.attr),
+      snowMmH: pt.snow_mm_h ?? 0,
+      tempC: Number.isFinite(pt.temp_c) ? pt.temp_c : null,
+      reason: pt.reason || '',
+      past: Boolean(pt.past),
+      actualS: null,
+      actualHuman: null,
+      actualState: null,
+      actualCovPct: null,
+      actualMeanMph: null,
+      actualReason: '',
+      actualGateway: null,
+      actualRoute: null,
+      actualMatchesWin: false,
+      actualForecastS: null,
+      actualForecastHuman: null,
+      actualForecastRoute: null,
+      actualDeltaMin: null,
+      actualClosed: false,
+      candidates: [],
+    };
+  });
+
+  return {
+    verdict: summary?.verdict || 'GO',
+    pastWindow: Boolean(summary?.past_window || summary?.verdict === 'WINDOW_PASSED'),
+    bestHour,
+    recommendedRoute: summary?.recommended_route || '',
+    recommendedRouteShort: shortRouteLabel(summary?.recommended_route || ''),
+    altRoute: summary?.alt_route || null,
+    altDeltaMin: summary?.alt_delta_min ?? null,
+    confidencePct: Math.round(summary?.confidence_pct ?? 50),
+    reason: summary?.reason || '',
+    strategyOptions: Object.entries(summary?.strategy_options || {}).map(([key, val]) => ({
+      key,
+      label: strategyLabel(key),
+      hour: val.hour,
+      window: val.window,
+      durationHuman: val.duration_human || formatDurationHuman(val.duration_s),
+      delayMin: val.delay_min ?? 0,
+      route: val.route || summary?.recommended_route || '',
+      savesMin: val.saves_min_vs_close ?? null,
+    })),
+    hourly,
+    hasObservedActuals: false,
+    adaptiveMode: 'hub_fallback',
+  };
+}
+
+export function resolveDefaultDate(resortFeed, dir = 'wb', geohash = DEFAULT_HUB_GEOHASH, feeders = null) {
+  const days = buildDayOptions(resortFeed);
+  if (days.length === 0) return null;
+  const origin = resolveOriginZone(geohash, feeders);
+
+  if (feeders && Array.isArray(resortFeed?.route_days) && resortFeed.route_days[0]) {
+    const fMap = interpFeeders(feeders, origin.lat, origin.lon);
+    const solved = solveAdaptiveRouteDay(
+      resortFeed.route_days[0],
+      dir,
+      fMap,
+      resortFeed.resort,
+      resortFeed.local_time || '',
+    );
+    if (solved?.pastWindow && days[1]) return days[1].date;
+    return days[0].date;
+  }
+
+  const entries = resortFeed?.summaries?.today?.[dir] || [];
+  const hubEntry = entries.find((h) => h.hub === origin.hubId) || entries[0];
+  if (hubEntry && (hubEntry.past_window || hubEntry.verdict === 'WINDOW_PASSED') && days[1]) {
+    return days[1].date;
+  }
+  return days[0].date;
+}
+
+function isPrimaryCorridorCandidate(cand, corridorId) {
+  if (!cand) return false;
+  const cid = String(corridorId || '');
+  if (cid && (cand.routeShort === cid || String(cand.route || '').startsWith(cid))) return true;
+  if (cid === 'US-40' && (cand.routeShort === 'I-70' || String(cand.route || '').startsWith('I-70'))) return true;
+  return false;
+}
+
+function formatClosureLabel(vm, fallbackRoute = '') {
+  const cid = vm.resort?.corridorId || 'Corridor';
+  const hasLiveClosure = Boolean(vm.date?.key === 'today' && vm.liveCorridor?.has_closure);
+  if (hasLiveClosure) return `${cid} Closure Active`;
+  return `${fallbackRoute || cid} Closed`;
+}
+
+export function hasPrimaryClosureAtHour(vm, activePt) {
+  if (!vm || !activePt) return false;
+  if (activePt.closed) return true;
+  return (activePt.candidates || []).some(
+    (c) => c.closed && isPrimaryCorridorCandidate(c, vm.resort?.corridorId),
+  );
+}
+
+export function resolveDetourNotice(vm, activePt) {
+  if (!vm || !activePt || activePt.closed) return null;
+  if (activePt.past && Number.isFinite(activePt.actualS)) return null;
+  const cid = vm.resort?.corridorId;
+  if (isPrimaryCorridorCandidate(activePt, cid)) return null;
+  const closedPrimary = (activePt.candidates || []).find(
+    (c) => c.closed && isPrimaryCorridorCandidate(c, cid),
+  );
+  if (!closedPrimary) return null;
+
+  const detourName = DETOUR_NAME_MAP[activePt.route] || activePt.routeShort || activePt.route || 'Alternate';
+  return { detourName, closedLabel: formatClosureLabel(vm, closedPrimary.route) };
+}
+
+export function isAlertActiveAtHour(alert, dateIso, hour) {
+  if (!dateIso || !Number.isFinite(hour)) return true;
+  const parseLocal = (iso) => {
+    const m = String(iso || '').match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/);
+    return m ? `${m[1]}T${m[2]}:${m[3]}` : null;
+  };
+  const hh = String(Math.floor(hour)).padStart(2, '0');
+  const slotStart = `${dateIso}T${hh}:00`;
+  const slotEnd = `${dateIso}T${hh}:59`;
+  const onset = parseLocal(alert?.onset);
+  const ends = parseLocal(alert?.ends || alert?.expires);
+  if (onset && slotEnd < onset) return false;
+  if (ends && ends <= slotStart) return false;
+  return true;
+}
+
+export function resolveHourAlert(vm, activePt) {
+  if (!vm) return { headline: '', tone: 'none' };
+  const isClosed = activePt ? Boolean(activePt.closed) : vm.verdict === 'DONT_GO';
+  if (isClosed) {
+    return { headline: formatClosureLabel(vm), tone: 'danger' };
+  }
+  const alerts = (vm.activeAlerts || []).filter((a) =>
+    activePt ? isAlertActiveAtHour(a, vm.date?.date, activePt.hour) : true,
+  );
+  if (alerts.length > 0) {
+    const severe = alerts.find((a) => /warning/i.test(a.event || '')) || alerts[0];
+    return { headline: severe.event || 'Winter Weather Alert', tone: 'warn' };
+  }
+  if (vm.resort?.dataQuality === 'low_unmeasured') {
+    return { headline: 'Unmeasured canyon', tone: 'warn' };
+  }
+  return { headline: '', tone: 'none' };
+}
+
+function pickAlertSummary(resortFeed, dir, isToday) {
+  const live = resortFeed?.live_corridor?.[dir];
+  if (isToday && live?.has_closure) {
+    return { headline: `${resortFeed.resort.corridor_id} Closure Active`, tone: 'danger' };
+  }
+  const alerts = resortFeed?.active_alerts || [];
+  if (alerts.length > 0) {
+    const severe = alerts.find((a) => /warning/i.test(a.event || '')) || alerts[0];
+    return { headline: severe.event || 'Winter Weather Alert', tone: 'warn' };
+  }
+  if (resortFeed?.resort?.data_provenance?.data_quality === 'low_unmeasured') {
+    return { headline: 'Unmeasured canyon', tone: 'warn' };
+  }
+  return { headline: '', tone: 'none' };
+}
+
+export function buildTripViewModel({ resortFeed, feeders = null, geohash = DEFAULT_HUB_GEOHASH, dir = 'wb', dateIso = null }) {
+  if (!resortFeed?.resort) return null;
+  const origin = resolveOriginZone(geohash, feeders);
+  const dayOptions = buildDayOptions(resortFeed);
+  const resolvedDate =
+    (dateIso && dayOptions.some((d) => d.date === dateIso) ? dateIso : null) ||
+    resolveDefaultDate(resortFeed, dir, geohash, feeders) ||
+    dayOptions[0]?.date;
+
+  const dayMeta = dayOptions.find((d) => d.date === resolvedDate) || dayOptions[0];
+  if (!dayMeta) return null;
+  const routeDay = (resortFeed.route_days || []).find((d) => d.date === dayMeta.date);
+  const feederMap = feeders ? interpFeeders(feeders, origin.lat, origin.lon) : null;
+
+  const solved =
+    (routeDay && feederMap
+      ? solveAdaptiveRouteDay(routeDay, dir, feederMap, resortFeed.resort, resortFeed.local_time || '')
+      : null) ||
+    solveFallbackFromHubSummary(resortFeed, dayMeta, dir, origin.hubId);
+
+  const confPct = solved.confidencePct;
+  const confTier = confPct >= 70 ? 'high' : confPct >= 45 ? 'mid' : 'low';
+  const alert = pickAlertSummary(resortFeed, dir, dayMeta.key === 'today');
+  const prov = resortFeed.resort.data_provenance || {};
+  const hourly = computeAsymmetricUncertaintyBands(solved.hourly || [], {
+    confidencePct: confPct,
+    dataQuality: prov.data_quality || 'high',
+    horizonDays: dayMeta?.horizonDays ?? 0,
+  });
+  const goldenWindows = solved.pastWindow
+    ? []
+    : computeGoldenWindows(hourly, {
+        dir,
+        liftOpen: resortFeed.resort.lift_open,
+        liftClose: resortFeed.resort.lift_close,
+        hasEveningTown: Boolean(resortFeed.resort.has_evening_town),
+      });
+
+  return {
+    origin,
+    resort: {
+      slug: resortFeed.resort.slug,
+      name: resortFeed.resort.name,
+      short: resortFeed.resort.short || resortFeed.resort.name,
+      corridorId: resortFeed.resort.corridor_id,
+      escapeNote: resortFeed.resort.escape_note || '',
+      dataQuality: prov.data_quality || 'high',
+      trafficModel: prov.traffic_model || '',
+      publicTelemetrySources: Array.isArray(prov.public_telemetry_sources) ? prov.public_telemetry_sources : [],
+      caveat: prov.caveat || '',
+      liftOpen: resortFeed.resort.lift_open || '',
+      liftClose: resortFeed.resort.lift_close || '',
+      hasEveningTown: Boolean(resortFeed.resort.has_evening_town),
+      passes: Array.isArray(resortFeed.resort.passes) ? resortFeed.resort.passes : [],
+      passSeason: resortFeed.resort.pass_season || resortFeed.pass_season || null,
+    },
+    date: dayMeta,
+    dayOptions,
+    dir,
+    generatedAtUtc: resortFeed.generated_at_utc || '',
+    localTime: resortFeed.local_time || '',
+    ...solved,
+    hourly,
+    goldenWindows,
+    confidenceTier: confTier,
+    alertHeadline: alert.headline,
+    alertTone: alert.tone,
+    activeAlerts: resortFeed.active_alerts || [],
+    liveCorridor: resortFeed.live_corridor?.[dir] || null,
+    liveRoutes: resortFeed.live_routes?.[dir] || null,
+  };
+}
